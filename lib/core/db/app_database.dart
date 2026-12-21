@@ -1,0 +1,459 @@
+import 'dart:io';
+import 'dart:math';
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import '../config/low_ram_config.dart';
+
+part 'app_database.g.dart';
+
+class HousePins extends Table {
+  TextColumn get id => text()();
+  IntColumn get version => integer().withDefault(const Constant(1))();
+  TextColumn get houseNo => text()();
+  TextColumn get moo => text().withDefault(const Constant(''))();
+  TextColumn get roadOrSoi => text().withDefault(const Constant(''))();
+  TextColumn get subdistrict => text().withDefault(const Constant(''))();
+  TextColumn get district => text().withDefault(const Constant(''))();
+  TextColumn get province => text().withDefault(const Constant('ขอนแก่น'))();
+  TextColumn get zoneCode => text().nullable()();
+  TextColumn get refCode => text().nullable()();
+  RealColumn get lat => real()();
+  RealColumn get lng => real()();
+  RealColumn get gpsAccuracy => real().nullable()();
+  TextColumn get visitStatus => text().withDefault(const Constant('PENDING_VISIT'))();
+  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get photoPath => text().nullable()();
+  TextColumn get photoDriveId => text().nullable()();
+  TextColumn get syncStatus => text().withDefault(const Constant('PENDING'))();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class SyncMeta extends Table {
+  TextColumn get key => text()();
+  TextColumn get value => text()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
+/// Read-only offline reference points (HDX Populated Places: villages/towns)
+/// kept separate from [HousePins] so they never pollute sync queues or visit counts.
+class PlaceLandmarks extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get nameEn => text().withDefault(const Constant(''))();
+  TextColumn get placeType => text().withDefault(const Constant('village'))();
+  RealColumn get lat => real()();
+  RealColumn get lng => real()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [HousePins, SyncMeta, PlaceLandmarks])
+class AppDatabase extends _$AppDatabase {
+  AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
+
+  @override
+  int get schemaVersion => 3;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          await m.createAll();
+          await customStatement('''
+            CREATE INDEX IF NOT EXISTS idx_house_pins_zone_sync
+            ON house_pins(zone_code, sync_status);
+          ''');
+          await customStatement('''
+            CREATE INDEX IF NOT EXISTS idx_house_pins_lat_lng
+            ON house_pins(lat, lng);
+          ''');
+          await customStatement('''
+            CREATE VIRTUAL TABLE IF NOT EXISTS house_pins_fts USING fts5(
+              house_no, moo, road_or_soi, subdistrict, district, note, ref_code,
+              content='house_pins', content_rowid='rowid',
+              tokenize='unicode61 remove_diacritics 0'
+            );
+          ''');
+          await customStatement('''
+            CREATE TRIGGER IF NOT EXISTS house_pins_ai AFTER INSERT ON house_pins BEGIN
+              INSERT INTO house_pins_fts(rowid, house_no, moo, road_or_soi, subdistrict, district, note, ref_code)
+              VALUES (new.rowid, new.house_no, new.moo, new.road_or_soi, new.subdistrict, new.district, new.note, new.ref_code);
+            END;
+          ''');
+          await customStatement('''
+            CREATE TRIGGER IF NOT EXISTS house_pins_ad AFTER DELETE ON house_pins BEGIN
+              INSERT INTO house_pins_fts(house_pins_fts, rowid, house_no, moo, road_or_soi, subdistrict, district, note, ref_code)
+              VALUES ('delete', old.rowid, old.house_no, old.moo, old.road_or_soi, old.subdistrict, old.district, old.note, old.ref_code);
+            END;
+          ''');
+          await customStatement('''
+            CREATE TRIGGER IF NOT EXISTS house_pins_au AFTER UPDATE ON house_pins BEGIN
+              INSERT INTO house_pins_fts(house_pins_fts, rowid, house_no, moo, road_or_soi, subdistrict, district, note, ref_code)
+              VALUES ('delete', old.rowid, old.house_no, old.moo, old.road_or_soi, old.subdistrict, old.district, old.note, old.ref_code);
+              INSERT INTO house_pins_fts(rowid, house_no, moo, road_or_soi, subdistrict, district, note, ref_code)
+              VALUES (new.rowid, new.house_no, new.moo, new.road_or_soi, new.subdistrict, new.district, new.note, new.ref_code);
+            END;
+          ''');
+          await _createLandmarksFts();
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(placeLandmarks);
+            await _createLandmarksFts();
+          }
+          if (from < 3) {
+            await customStatement('''
+              CREATE INDEX IF NOT EXISTS idx_place_landmarks_lat_lng
+              ON place_landmarks(lat, lng);
+            ''');
+          }
+        },
+      );
+
+  Future<void> _createLandmarksFts() async {
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_place_landmarks_lat_lng
+      ON place_landmarks(lat, lng);
+    ''');
+    await customStatement('''
+      CREATE VIRTUAL TABLE IF NOT EXISTS place_landmarks_fts USING fts5(
+        name, name_en, place_type,
+        content='place_landmarks', content_rowid='rowid',
+        tokenize='unicode61 remove_diacritics 0'
+      );
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS place_landmarks_ai AFTER INSERT ON place_landmarks BEGIN
+        INSERT INTO place_landmarks_fts(rowid, name, name_en, place_type)
+        VALUES (new.rowid, new.name, new.name_en, new.place_type);
+      END;
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS place_landmarks_ad AFTER DELETE ON place_landmarks BEGIN
+        INSERT INTO place_landmarks_fts(place_landmarks_fts, rowid, name, name_en, place_type)
+        VALUES ('delete', old.rowid, old.name, old.name_en, old.place_type);
+      END;
+    ''');
+    await customStatement('''
+      CREATE TRIGGER IF NOT EXISTS place_landmarks_au AFTER UPDATE ON place_landmarks BEGIN
+        INSERT INTO place_landmarks_fts(place_landmarks_fts, rowid, name, name_en, place_type)
+        VALUES ('delete', old.rowid, old.name, old.name_en, old.place_type);
+        INSERT INTO place_landmarks_fts(rowid, name, name_en, place_type)
+        VALUES (new.rowid, new.name, new.name_en, new.place_type);
+      END;
+    ''');
+  }
+
+  Future<List<HousePin>> searchPins(String rawQuery, {int limit = LowRamConfig.searchLimit}) async {
+    final q = rawQuery.trim();
+    if (q.isEmpty) return [];
+
+    final ftsQuery = q
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .map((t) => '"${t.replaceAll('"', '""')}"*')
+        .join(' ');
+
+    final rows = await customSelect(
+      '''
+      SELECT hp.* FROM house_pins hp
+      JOIN house_pins_fts fts ON fts.rowid = hp.rowid
+      WHERE house_pins_fts MATCH ? AND hp.deleted_at IS NULL
+      ORDER BY bm25(house_pins_fts)
+      LIMIT ?
+      ''',
+      variables: [Variable.withString(ftsQuery), Variable.withInt(limit)],
+      readsFrom: {housePins},
+    ).get();
+
+    return rows.map((r) => housePins.map(r.data)).toList();
+  }
+
+  /// Queries non-deleted pins inside the map viewport bounding box, capped by
+  /// [LowRamConfig.maxViewportPins] to keep RAM usage predictable on 2-4 GB devices.
+  Future<List<HousePin>> getPinsInBounds({
+    required double south,
+    required double west,
+    required double north,
+    required double east,
+    String? zoneCode,
+    String? visitStatus,
+    int limit = LowRamConfig.maxViewportPins,
+  }) {
+    final query = select(housePins)
+      ..where((t) {
+        Expression<bool> expr = t.deletedAt.isNull() &
+            t.lat.isBetweenValues(south, north) &
+            t.lng.isBetweenValues(west, east);
+        if (zoneCode != null && zoneCode.isNotEmpty) {
+          expr = expr & t.zoneCode.equals(zoneCode);
+        }
+        if (visitStatus != null && visitStatus.isNotEmpty) {
+          expr = expr & t.visitStatus.equals(visitStatus);
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+      ..limit(limit);
+    return query.get();
+  }
+
+  Future<HousePin?> getPinById(String id) {
+    return (select(housePins)..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
+
+  Future<List<HousePin>> getAllActivePins() {
+    return (select(housePins)..where((t) => t.deletedAt.isNull())).get();
+  }
+
+  Future<List<HousePin>> getPendingSyncPins({int limit = LowRamConfig.syncBatchSize}) {
+    return (select(housePins)
+          ..where((t) => t.syncStatus.equals('PENDING'))
+          ..orderBy([(t) => OrderingTerm.asc(t.updatedAt)])
+          ..limit(limit))
+        .get();
+  }
+
+  Future<List<HousePin>> getPendingPhotoPins({int limit = 10}) {
+    return (select(housePins)
+          ..where((t) =>
+              t.deletedAt.isNull() &
+              t.photoPath.isNotNull() &
+              t.photoDriveId.isNull())
+          ..orderBy([(t) => OrderingTerm.asc(t.updatedAt)])
+          ..limit(limit))
+        .get();
+  }
+
+  Future<List<HousePin>> getConflictedPins() {
+    return (select(housePins)
+          ..where((t) => t.syncStatus.equals('CONFLICT'))
+          ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]))
+        .get();
+  }
+
+  Future<void> upsertPin(HousePinsCompanion entry) {
+    return into(housePins).insertOnConflictUpdate(entry);
+  }
+
+  Future<void> upsertPinsBatch(List<HousePinsCompanion> entries) async {
+    if (entries.isEmpty) return;
+    await batch((b) {
+      b.insertAllOnConflictUpdate(housePins, entries);
+    });
+  }
+
+  Future<String?> getSyncMeta(String key) async {
+    final row = await (select(syncMeta)..where((t) => t.key.equals(key))).getSingleOrNull();
+    return row?.value;
+  }
+
+  Future<void> setSyncMeta(String key, String value) {
+    return into(syncMeta).insertOnConflictUpdate(
+      SyncMetaCompanion.insert(key: key, value: value),
+    );
+  }
+
+  Future<int> countLandmarks() async {
+    final row = await customSelect('SELECT COUNT(*) AS c FROM place_landmarks').getSingle();
+    return row.read<int>('c');
+  }
+
+  Future<void> seedLandmarksBatch(List<PlaceLandmarksCompanion> entries) async {
+    if (entries.isEmpty) return;
+    await batch((b) {
+      b.insertAllOnConflictUpdate(placeLandmarks, entries);
+    });
+  }
+
+  Future<PlaceLandmark?> getLandmarkById(String id) {
+    return (select(placeLandmarks)..where((t) => t.id.equals(id))).getSingleOrNull();
+  }
+
+  /// Queries POIs (government, temple, school, fuel, hospital, market) inside
+  /// the visible map viewport, capped for low-RAM devices.
+  Future<List<PlaceLandmark>> getPoisInBounds({
+    required double south,
+    required double west,
+    required double north,
+    required double east,
+    int limit = 150,
+  }) {
+    return (select(placeLandmarks)
+          ..where((t) =>
+              t.lat.isBetweenValues(south, north) &
+              t.lng.isBetweenValues(west, east) &
+              t.placeType.isIn(poiCategories))
+          ..limit(limit))
+        .get();
+  }
+
+  static const List<String> poiCategories = [
+    'justice',
+    'government',
+    'temple',
+    'school',
+    'fuel',
+    'hospital',
+    'market',
+    'cafe',
+  ];
+
+  Future<List<PlaceLandmark>> searchLandmarks(
+    String rawQuery, {
+    String? category,
+    int limit = LowRamConfig.searchLimit,
+  }) async {
+    final q = rawQuery.trim();
+    final cat = (category == null || category.isEmpty) ? null : category;
+    if (q.isEmpty && cat == null) return [];
+
+    String categorySql(String alias) {
+      if (cat == null) return '';
+      if (cat == 'village') {
+        return " AND $alias.place_type NOT IN ('justice','government','temple','school','fuel','hospital','market','cafe')";
+      }
+      return ' AND $alias.place_type = ?';
+    }
+
+    List<Variable<Object>> categoryVars() {
+      if (cat == null || cat == 'village') return const [];
+      return [Variable.withString(cat)];
+    }
+
+    if (q.isEmpty) {
+      final rows = await customSelect(
+        '''
+        SELECT * FROM place_landmarks pl
+        WHERE 1=1${categorySql('pl')}
+        ORDER BY pl.name ASC
+        LIMIT ?
+        ''',
+        variables: [...categoryVars(), Variable.withInt(limit)],
+        readsFrom: {placeLandmarks},
+      ).get();
+      return rows.map((r) => placeLandmarks.map(r.data)).toList();
+    }
+
+    // Use FTS5 prefix match first, plus LIKE fallback for Thai substrings without spaces.
+    final ftsQuery = q
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .map((t) => '"${t.replaceAll('"', '""')}"*')
+        .join(' ');
+
+    final ftsRows = await customSelect(
+      '''
+      SELECT pl.* FROM place_landmarks pl
+      JOIN place_landmarks_fts fts ON fts.rowid = pl.rowid
+      WHERE place_landmarks_fts MATCH ?${categorySql('pl')}
+      ORDER BY bm25(place_landmarks_fts)
+      LIMIT ?
+      ''',
+      variables: [
+        Variable.withString(ftsQuery),
+        ...categoryVars(),
+        Variable.withInt(limit),
+      ],
+      readsFrom: {placeLandmarks},
+    ).get();
+
+    if (ftsRows.isNotEmpty) {
+      return ftsRows.map((r) => placeLandmarks.map(r.data)).toList();
+    }
+
+    final likePattern = '%$q%';
+    final likeRows = await customSelect(
+      '''
+      SELECT * FROM place_landmarks pl
+      WHERE (pl.name LIKE ? OR pl.name_en LIKE ?)${categorySql('pl')}
+      ORDER BY pl.name ASC
+      LIMIT ?
+      ''',
+      variables: [
+        Variable.withString(likePattern),
+        Variable.withString(likePattern),
+        ...categoryVars(),
+        Variable.withInt(limit),
+      ],
+      readsFrom: {placeLandmarks},
+    ).get();
+    return likeRows.map((r) => placeLandmarks.map(r.data)).toList();
+  }
+
+  /// Offline reverse-geocoding: finds the closest village/subdistrict in
+  /// `place_landmarks` and parses its Thai `ม.`, `ต.`, `อ.` fields for prefill.
+  Future<({String villageName, String moo, String subdistrict, String district, double distanceMeters})?>
+      findNearestVillageAddress(double lat, double lng) async {
+    const delta = 0.08; // ~8.8 km bounding box around pin
+    final candidates = await (select(placeLandmarks)
+          ..where((t) =>
+              t.lat.isBetweenValues(lat - delta, lat + delta) &
+              t.lng.isBetweenValues(lng - delta, lng + delta) &
+              t.placeType.isIn(const ['moo_village', 'subdistrict'])))
+        .get();
+    if (candidates.isEmpty) return null;
+
+    PlaceLandmark? best;
+    double bestMeters = double.infinity;
+    for (final c in candidates) {
+      final d = _haversineMeters(lat, lng, c.lat, c.lng);
+      // Slight preference for moo_village (has exact moo number) when close.
+      final weighted = c.placeType == 'moo_village' ? d : d + 400.0;
+      if (weighted < bestMeters) {
+        bestMeters = weighted;
+        best = c;
+      }
+    }
+    if (best == null) return null;
+
+    final actualMeters = _haversineMeters(lat, lng, best.lat, best.lng);
+    final name = best.name;
+    final moo = RegExp(r'ม\.(\d+)').firstMatch(name)?.group(1) ?? '';
+    final subdistrict = RegExp(r'ต\.([^\s()]+)').firstMatch(name)?.group(1) ?? '';
+    final district = RegExp(r'อ\.([^\s()]+)').firstMatch(name)?.group(1) ?? '';
+    final village = RegExp(r'^บ้าน([^\s]+)').firstMatch(name)?.group(1) ?? '';
+
+    return (
+      villageName: village.isNotEmpty ? 'บ้าน$village' : name,
+      moo: moo,
+      subdistrict: subdistrict,
+      district: district,
+      distanceMeters: actualMeters,
+    );
+  }
+
+  static double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {
+    const r = 6371000.0;
+    final dLat = (lat2 - lat1) * pi / 180.0;
+    final dLng = (lng2 - lng1) * pi / 180.0;
+    final a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(lat1 * pi / 180.0) * cos(lat2 * pi / 180.0) * sin(dLng / 2) * sin(dLng / 2);
+    return 2 * r * atan2(sqrt(a), sqrt(1 - a));
+  }
+}
+
+LazyDatabase _openConnection() {
+  return LazyDatabase(() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File(p.join(dir.path, 'osm_pinmap.sqlite'));
+    return NativeDatabase.createInBackground(
+      file,
+      setup: (rawDb) {
+        rawDb.execute('PRAGMA journal_mode = WAL;');
+        rawDb.execute('PRAGMA synchronous = NORMAL;');
+        rawDb.execute('PRAGMA temp_store = MEMORY;');
+        rawDb.execute('PRAGMA cache_size = ${LowRamConfig.sqliteCacheSizeKb};');
+        rawDb.execute('PRAGMA mmap_size = ${LowRamConfig.sqliteMmapSize};');
+      },
+    );
+  });
+}

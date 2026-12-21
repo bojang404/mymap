@@ -1,0 +1,72 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart';
+
+import '../db/app_database.dart';
+
+/// Seeds bundled HDX Khon Kaen Populated Places (villages/towns) and Points of
+/// Interest (government offices, temples, schools, fuel stations, hospitals,
+/// markets) into the read-only [PlaceLandmarks] SQLite table.
+class PlaceLandmarkSeeder {
+  const PlaceLandmarkSeeder(this._db);
+
+  static const String placesAssetPath = 'assets/map_packs/khonkaen_places.json';
+  static const String poisAssetPath = 'assets/map_packs/khonkaen_pois.json';
+  static const String justiceAssetPath = 'assets/map_packs/th_justice_agencies.json';
+  static const String _metaSeedVersion = 'landmarks_seed_version';
+  static const String currentSeedVersion = 'v8_kk_26d_and_th_justice';
+
+  final AppDatabase _db;
+
+  Future<int> seedIfEmpty({
+    String? rawPlacesJsonOverride,
+    String? rawPoisJsonOverride,
+    String? rawJusticeJsonOverride,
+  }) async {
+    final seededVersion = await _db.getSyncMeta(_metaSeedVersion);
+    final existing = await _db.countLandmarks();
+    if (seededVersion == currentSeedVersion && existing > 0) {
+      return existing;
+    }
+
+    final placesRaw = rawPlacesJsonOverride ?? await rootBundle.loadString(placesAssetPath);
+    final poisRaw = rawPoisJsonOverride ?? await rootBundle.loadString(poisAssetPath);
+    final justiceRaw = rawJusticeJsonOverride ?? await rootBundle.loadString(justiceAssetPath);
+
+    final entries = <PlaceLandmarksCompanion>[
+      ..._parseEntries(placesRaw),
+      ..._parseEntries(poisRaw),
+      ..._parseEntries(justiceRaw),
+    ];
+
+    await _db.seedLandmarksBatch(entries);
+    await _db.setSyncMeta(_metaSeedVersion, currentSeedVersion);
+    return _db.countLandmarks();
+  }
+
+  List<PlaceLandmarksCompanion> _parseEntries(String rawJson) {
+    final list = jsonDecode(rawJson) as List<dynamic>;
+    final entries = <PlaceLandmarksCompanion>[];
+    for (final item in list) {
+      if (item is! Map) continue;
+      final id = item['id']?.toString() ?? '';
+      final name = item['name']?.toString() ?? '';
+      final lat = (item['lat'] as num?)?.toDouble();
+      final lng = (item['lng'] as num?)?.toDouble();
+      if (id.isEmpty || name.isEmpty || lat == null || lng == null) continue;
+
+      entries.add(
+        PlaceLandmarksCompanion(
+          id: Value(id),
+          name: Value(name),
+          nameEn: Value(item['name_en']?.toString() ?? ''),
+          placeType: Value(item['place_type']?.toString() ?? 'village'),
+          lat: Value(lat),
+          lng: Value(lng),
+        ),
+      );
+    }
+    return entries;
+  }
+}

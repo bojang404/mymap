@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "source": "OpenStreetMap (Geofabrik Thailand) via Planetiler OpenMapTiles",
+  "packs": [
+    {
+      "id": "kk_8districts",
+      "tier": "core",
+      "name_th": "ขอนแก่น 8 อำเภอ (แพ็คหลัก)",
+      "description_th": "พล, บ้านไผ่, แวงน้อย, แวงใหญ่, ชนบท, หนองสองห้อง, เปือยน้อย, โนนศิลา (โซน Z01–Z23)",
+      "file_name": "kk_8districts.mbtiles",
+      "bounds": [102.25, 15.58, 102.98, 16.22],
+      "center": [15.89, 102.63],
+      "default_zoom": 11.5,
+      "max_zoom": 14
+    },
+    {
+      "id": "kk_province",
+      "tier": "addon_province",
+      "name_th": "จังหวัดขอนแก่น (ทั้ง 26 อำเภอ)",
+      "description_th": "แพ็คเสริมครอบคลุมทุกอำเภอในจังหวัดขอนแก่น",
+      "file_name": "kk_province.mbtiles",
+      "bounds": [101.70, 15.55, 103.20, 17.15],
+      "center": [16.4322, 102.8236],
+      "default_zoom": 10.0,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_northeast",
+      "tier": "addon_region",
+      "name_th": "ภาคตะวันออกเฉียงเหนือ (อีสาน)",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคอีสาน (20 จังหวัด)",
+      "file_name": "th_northeast.mbtiles",
+      "bounds": [101.10, 14.10, 105.65, 18.45],
+      "center": [16.20, 103.30],
+      "default_zoom": 8.0,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_north",
+      "tier": "addon_region",
+      "name_th": "ภาคเหนือ",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคเหนือ",
+      "file_name": "th_north.mbtiles",
+      "bounds": [97.34, 17.15, 101.40, 20.47],
+      "center": [18.79, 98.98],
+      "default_zoom": 8.0,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_central",
+      "tier": "addon_region",
+      "name_th": "ภาคกลาง (รวม กทม. และปริมณฑล)",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคกลางและปริมณฑล",
+      "file_name": "th_central.mbtiles",
+      "bounds": [99.40, 13.30, 101.55, 17.50],
+      "center": [14.35, 100.56],
+      "default_zoom": 8.5,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_east",
+      "tier": "addon_region",
+      "name_th": "ภาคตะวันออก",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคตะวันออก",
+      "file_name": "th_east.mbtiles",
+      "bounds": [100.80, 11.55, 102.95, 14.35],
+      "center": [13.10, 101.75],
+      "default_zoom": 8.5,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_west",
+      "tier": "addon_region",
+      "name_th": "ภาคตะวันตก",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคตะวันตก",
+      "file_name": "th_west.mbtiles",
+      "bounds": [98.15, 10.95, 100.25, 17.55],
+      "center": [14.02, 99.53],
+      "default_zoom": 8.0,
+      "max_zoom": 14
+    },
+    {
+      "id": "th_south",
+      "tier": "addon_region",
+      "name_th": "ภาคใต้",
+      "description_th": "แพ็คเสริมแผนที่ประเทศไทย ภาคใต้",
+      "file_name": "th_south.mbtiles",
+      "bounds": [98.10, 5.60, 102.15, 11.10],
+      "center": [8.43, 99.96],
+      "default_zoom": 8.0,
+      "max_zoom": 14
+    }
+  ]
+}

@@ -1,0 +1,524 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../config/low_ram_config.dart';
+import '../db/app_database.dart';
+
+enum MapPackTier { core, addonProvince, addonRegion }
+
+class MapPackSpec {
+  const MapPackSpec({
+    required this.id,
+    required this.tier,
+    required this.nameTh,
+    required this.descriptionTh,
+    required this.fileName,
+    required this.bounds,
+    required this.centerLat,
+    required this.centerLng,
+    required this.defaultZoom,
+    required this.maxZoom,
+  });
+
+  final String id;
+  final MapPackTier tier;
+  final String nameTh;
+  final String descriptionTh;
+  final String fileName;
+  final List<double> bounds; // [minLon, minLat, maxLon, maxLat]
+  final double centerLat;
+  final double centerLng;
+  final double defaultZoom;
+  final int maxZoom;
+
+  factory MapPackSpec.fromJson(Map<String, dynamic> json) {
+    final tierRaw = json['tier']?.toString() ?? 'addon_region';
+    final tier = switch (tierRaw) {
+      'core' => MapPackTier.core,
+      'addon_province' => MapPackTier.addonProvince,
+      _ => MapPackTier.addonRegion,
+    };
+    final center = (json['center'] as List).map((e) => (e as num).toDouble()).toList();
+    final bounds = (json['bounds'] as List).map((e) => (e as num).toDouble()).toList();
+    return MapPackSpec(
+      id: json['id'].toString(),
+      tier: tier,
+      nameTh: json['name_th'].toString(),
+      descriptionTh: json['description_th'].toString(),
+      fileName: json['file_name'].toString(),
+      bounds: bounds,
+      centerLat: center[0],
+      centerLng: center[1],
+      defaultZoom: (json['default_zoom'] as num).toDouble(),
+      maxZoom: (json['max_zoom'] as num).toInt(),
+    );
+  }
+}
+
+class MapPackStatus {
+  const MapPackStatus({
+    required this.spec,
+    required this.installed,
+    required this.active,
+    required this.filePath,
+    required this.sizeBytes,
+  });
+
+  final MapPackSpec spec;
+  final bool installed;
+  final bool active;
+  final String filePath;
+  final int sizeBytes;
+
+  double get sizeMb => sizeBytes / (1024 * 1024);
+}
+
+class RemotePackMeta {
+  const RemotePackMeta({
+    required this.id,
+    required this.fileName,
+    required this.sizeBytes,
+    required this.sha256,
+  });
+
+  final String id;
+  final String fileName;
+  final int sizeBytes;
+  final String sha256;
+
+  double get sizeMb => sizeBytes / (1024 * 1024);
+}
+
+class ActiveMapStyle {
+  const ActiveMapStyle({
+    required this.stylePath,
+    required this.pack,
+    required this.hasOfflineTiles,
+  });
+
+  final String stylePath;
+  final MapPackSpec pack;
+  final bool hasOfflineTiles;
+}
+
+/// Manages the core Khon Kaen 8-district pack plus optional add-on packs
+/// (full Khon Kaen province and Thailand's 6 regions) under app storage.
+class MapPackManager {
+  MapPackManager(this._db, {Directory? baseDirOverride, Dio? dio})
+      : _baseDirOverride = baseDirOverride,
+        _dio = dio ??
+            Dio(
+              BaseOptions(
+                connectTimeout: const Duration(seconds: 20),
+                receiveTimeout: const Duration(minutes: 10),
+                followRedirects: true,
+                maxRedirects: 5,
+              ),
+            );
+
+  static const String catalogAssetPath = 'assets/map_packs/pack_catalog.json';
+  static const String bundledCoreAssetPath = 'assets/map_packs/kk_8districts.mbtiles';
+  static const String bundledFontStack = 'Noto Sans Regular';
+  static const List<String> bundledFontRanges = ['0-255.pbf', '3584-3839.pbf'];
+  static const String styleTemplateAssetPath = 'assets/map_styles/osm_outdoor_style.json';
+  static const String defaultPackId = 'kk_8districts';
+  static const String _metaActivePack = 'active_map_pack_id';
+  static const String metaPacksBaseUrl = 'map_packs_base_url';
+  static const String metaHighRamMode = 'high_ram_mode';
+  static const String provinceRoadGraphFileName = 'kk_province_roads.json.gz';
+  static const String defaultBaseUrl = String.fromEnvironment('MAP_PACKS_BASE_URL', defaultValue: '');
+
+  final AppDatabase _db;
+  final Directory? _baseDirOverride;
+  final Dio _dio;
+  List<MapPackSpec>? _catalogCache;
+
+  Future<Directory> getPacksDirectory() async {
+    final base = _baseDirOverride ?? await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(base.path, 'map_packs'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Extracts the bundled core pack (`kk_8districts.mbtiles`) and offline
+  /// Thai/Latin SDF glyphs from APK assets into app storage on first run.
+  Future<void> ensureBundledCoreInstalled() async {
+    final dir = await getPacksDirectory();
+    final target = File(p.join(dir.path, 'kk_8districts.mbtiles'));
+    if (!await target.exists() || await target.length() == 0) {
+      await _extractAssetToFile(bundledCoreAssetPath, target);
+    }
+
+    final fontDir = Directory(p.join(dir.path, 'fonts', bundledFontStack));
+    if (!await fontDir.exists()) {
+      await fontDir.create(recursive: true);
+    }
+    for (final rangeFile in bundledFontRanges) {
+      final glyphTarget = File(p.join(fontDir.path, rangeFile));
+      if (!await glyphTarget.exists() || await glyphTarget.length() == 0) {
+        await _extractAssetToFile(
+          'assets/map_packs/fonts/$bundledFontStack/$rangeFile',
+          glyphTarget,
+        );
+      }
+    }
+  }
+
+  Future<void> _extractAssetToFile(String assetPath, File target) async {
+    try {
+      final data = await rootBundle.load(assetPath);
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final tmp = File('${target.path}.part');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      // Asset not bundled (e.g. unit tests without Flutter asset bundle).
+    }
+  }
+
+  Future<List<MapPackSpec>> loadCatalog({String? rawJsonOverride}) async {
+    if (_catalogCache != null && rawJsonOverride == null) return _catalogCache!;
+    final raw = rawJsonOverride ?? await rootBundle.loadString(catalogAssetPath);
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final list = (decoded['packs'] as List)
+        .map((e) => MapPackSpec.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(growable: false);
+    if (rawJsonOverride == null) _catalogCache = list;
+    return list;
+  }
+
+  Future<String> getActivePackId() async {
+    final stored = await _db.getSyncMeta(_metaActivePack);
+    return (stored != null && stored.isNotEmpty) ? stored : defaultPackId;
+  }
+
+  Future<List<MapPackStatus>> listPackStatuses({String? rawJsonOverride}) async {
+    if (rawJsonOverride == null) {
+      await ensureBundledCoreInstalled();
+    }
+    final catalog = await loadCatalog(rawJsonOverride: rawJsonOverride);
+    final activeId = await getActivePackId();
+    final dir = await getPacksDirectory();
+
+    final statuses = <MapPackStatus>[];
+    for (final spec in catalog) {
+      final file = File(p.join(dir.path, spec.fileName));
+      final exists = await file.exists();
+      final size = exists ? await file.length() : 0;
+      statuses.add(
+        MapPackStatus(
+          spec: spec,
+          installed: exists && size > 0,
+          active: spec.id == activeId,
+          filePath: file.path,
+          sizeBytes: size,
+        ),
+      );
+    }
+    return statuses;
+  }
+
+  /// Copies a user-selected `.mbtiles` file into app storage for [packId].
+  Future<File> importPackFile(String packId, File sourceFile, {bool activate = true}) async {
+    final catalog = await loadCatalog();
+    final spec = catalog.firstWhere((e) => e.id == packId);
+    final dir = await getPacksDirectory();
+    final target = File(p.join(dir.path, spec.fileName));
+
+    if (p.canonicalize(sourceFile.path) != p.canonicalize(target.path)) {
+      await sourceFile.copy(target.path);
+    }
+    if (activate) {
+      await activatePack(packId);
+    }
+    return target;
+  }
+
+  Future<void> activatePack(String packId) async {
+    await _db.setSyncMeta(_metaActivePack, packId);
+  }
+
+  Future<String> getPacksBaseUrl() async {
+    final stored = await _db.getSyncMeta(metaPacksBaseUrl);
+    return (stored != null && stored.trim().isNotEmpty) ? stored.trim() : defaultBaseUrl;
+  }
+
+  Future<void> setPacksBaseUrl(String url) async {
+    await _db.setSyncMeta(metaPacksBaseUrl, url.trim().replaceAll(RegExp(r'/+$'), ''));
+  }
+
+  Future<bool> loadHighRamMode() async {
+    final v = await _db.getSyncMeta(metaHighRamMode);
+    final enabled = v == 'true';
+    LowRamConfig.highRamMode = enabled;
+    return enabled;
+  }
+
+  Future<void> setHighRamMode(bool enabled) async {
+    LowRamConfig.highRamMode = enabled;
+    await _db.setSyncMeta(metaHighRamMode, enabled ? 'true' : 'false');
+  }
+
+  Future<({bool installed, int sizeBytes})> getProvinceRoadGraphStatus() async {
+    final dir = await getPacksDirectory();
+    final file = File(p.join(dir.path, provinceRoadGraphFileName));
+    if (await file.exists()) {
+      final len = await file.length();
+      if (len > 1000) return (installed: true, sizeBytes: len);
+    }
+    return (installed: false, sizeBytes: 0);
+  }
+
+  Future<File> downloadProvinceRoadGraph({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final url = '$cleanBase/$provinceRoadGraphFileName';
+    final dir = await getPacksDirectory();
+    final target = File(p.join(dir.path, provinceRoadGraphFileName));
+    final part = File('${target.path}.part');
+    try {
+      if (await part.exists()) await part.delete();
+      await _dio.download(
+        url,
+        part.path,
+        cancelToken: cancelToken,
+        onReceiveProgress: onProgress,
+        deleteOnError: true,
+      );
+      if (await target.exists()) await target.delete();
+      await part.rename(target.path);
+      return target;
+    } catch (_) {
+      if (await part.exists()) {
+        try {
+          await part.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> deleteProvinceRoadGraph() async {
+    final dir = await getPacksDirectory();
+    final file = File(p.join(dir.path, provinceRoadGraphFileName));
+    if (await file.exists()) await file.delete();
+  }
+
+  /// Fetches `<baseUrl>/manifest.json` so the UI knows remote sizes & SHA-256 hashes.
+  Future<Map<String, RemotePackMeta>> fetchRemoteManifest(String baseUrl) async {
+    final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleanBase.isEmpty) return const {};
+    final resp = await _dio.get<dynamic>(
+      '$cleanBase/manifest.json',
+      options: Options(responseType: ResponseType.plain),
+    );
+    final decoded = resp.data is String
+        ? jsonDecode(resp.data as String) as Map<String, dynamic>
+        : Map<String, dynamic>.from(resp.data as Map);
+    final map = <String, RemotePackMeta>{};
+    for (final raw in (decoded['packs'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final id = raw['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      map[id] = RemotePackMeta(
+        id: id,
+        fileName: raw['file_name']?.toString() ?? '$id.mbtiles',
+        sizeBytes: (raw['size_bytes'] as num?)?.toInt() ?? 0,
+        sha256: raw['sha256']?.toString() ?? '',
+      );
+    }
+    return map;
+  }
+
+  /// Streams a remote `.mbtiles` file straight to disk (`.part`), verifies its
+  /// SHA-256 checksum if provided, and atomically moves it into place.
+  Future<File> downloadPack(
+    String packId, {
+    required String baseUrl,
+    String? expectedSha256,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+    bool activate = true,
+    String? rawCatalogOverride,
+  }) async {
+    final catalog = await loadCatalog(rawJsonOverride: rawCatalogOverride);
+    final spec = catalog.firstWhere((e) => e.id == packId);
+    final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final url = '$cleanBase/${spec.fileName}';
+
+    final dir = await getPacksDirectory();
+    final target = File(p.join(dir.path, spec.fileName));
+    final partFile = File('${target.path}.part');
+
+    try {
+      if (await partFile.exists()) {
+        await partFile.delete();
+      }
+      await _dio.download(
+        url,
+        partFile.path,
+        cancelToken: cancelToken,
+        onReceiveProgress: onProgress,
+        deleteOnError: true,
+      );
+
+      if (expectedSha256 != null && expectedSha256.trim().isNotEmpty) {
+        final digest = await sha256.bind(partFile.openRead()).first;
+        if (digest.toString().toLowerCase() != expectedSha256.trim().toLowerCase()) {
+          await partFile.delete();
+          throw const FormatException('ไฟล์ที่ดาวน์โหลดไม่สมบูรณ์ (SHA-256 ไม่ตรงกัน) กรุณาลองใหม่');
+        }
+      }
+
+      if (await target.exists()) {
+        await target.delete();
+      }
+      await partFile.rename(target.path);
+
+      if (activate) {
+        await activatePack(packId);
+      }
+      return target;
+    } catch (_) {
+      if (await partFile.exists()) {
+        try {
+          await partFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> deletePack(String packId) async {
+    final catalog = await loadCatalog();
+    final spec = catalog.firstWhere((e) => e.id == packId);
+    final dir = await getPacksDirectory();
+    final target = File(p.join(dir.path, spec.fileName));
+    if (await target.exists()) {
+      await target.delete();
+    }
+    final activeId = await getActivePackId();
+    if (activeId == packId && packId != defaultPackId) {
+      await activatePack(defaultPackId);
+    }
+  }
+
+  /// Resolves the currently active map pack and writes a device-local MapLibre
+  /// style JSON pointing to its `.mbtiles` file (plus optional Esri Satellite
+  /// raster imagery underneath offline roads & Thai labels when [satelliteMode] is true).
+  Future<ActiveMapStyle> prepareActiveStyle({
+    bool satelliteMode = false,
+    String? rawCatalogOverride,
+    String? rawStyleTemplateOverride,
+  }) async {
+    final statuses = await listPackStatuses(rawJsonOverride: rawCatalogOverride);
+    final activeStatus = statuses.firstWhere(
+      (s) => s.active,
+      orElse: () => statuses.first,
+    );
+
+    final dir = await getPacksDirectory();
+    final styleFile = File(
+      p.join(dir.path, satelliteMode ? 'active_style_satellite.json' : 'active_style.json'),
+    );
+
+    final rawTemplate =
+        rawStyleTemplateOverride ?? await rootBundle.loadString(styleTemplateAssetPath);
+    final styleJson = jsonDecode(rawTemplate) as Map<String, dynamic>;
+
+    if (activeStatus.installed) {
+      final sources = Map<String, dynamic>.from((styleJson['sources'] as Map?) ?? const {});
+      final osmLocal = Map<String, dynamic>.from((sources['osm_local'] as Map?) ?? const {});
+      osmLocal['type'] = 'vector';
+      osmLocal['url'] = 'mbtiles://${activeStatus.filePath}';
+      sources['osm_local'] = osmLocal;
+
+      if (satelliteMode) {
+        sources['esri_satellite'] = {
+          'type': 'raster',
+          'tiles': [
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          ],
+          'tileSize': 256,
+          'maxzoom': 18,
+          'attribution': 'Tiles © Esri',
+        };
+        final layers = ((styleJson['layers'] as List?) ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((l) => l['id'] != 'water') // let real satellite water show through
+            .toList();
+        // Insert satellite raster layer right after background
+        final insertIdx = layers.isNotEmpty && layers.first['id'] == 'background' ? 1 : 0;
+        layers.insert(insertIdx, {
+          'id': 'satellite-imagery',
+          'type': 'raster',
+          'source': 'esri_satellite',
+          'paint': {'raster-opacity': 1.0},
+        });
+        styleJson['layers'] = layers;
+      }
+
+      styleJson['sources'] = sources;
+
+      final fontsDir = Directory(p.join(dir.path, 'fonts'));
+      if (await fontsDir.exists()) {
+        styleJson['glyphs'] = 'file://${fontsDir.path}/{fontstack}/{range}.pbf';
+      } else {
+        styleJson.remove('glyphs');
+      }
+    } else if (satelliteMode) {
+      styleJson['sources'] = {
+        'esri_satellite': {
+          'type': 'raster',
+          'tiles': [
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          ],
+          'tileSize': 256,
+          'maxzoom': 18,
+        },
+      };
+      styleJson.remove('glyphs');
+      styleJson['layers'] = [
+        {
+          'id': 'background',
+          'type': 'background',
+          'paint': {'background-color': '#1a1a1a'},
+        },
+        {
+          'id': 'satellite-imagery',
+          'type': 'raster',
+          'source': 'esri_satellite',
+        },
+      ];
+    } else {
+      // Offline-safe fallback canvas when no .mbtiles file has been imported yet.
+      styleJson['sources'] = <String, dynamic>{};
+      styleJson.remove('glyphs');
+      styleJson['layers'] = [
+        {
+          'id': 'background',
+          'type': 'background',
+          'paint': {'background-color': '#f4f1ea'},
+        }
+      ];
+    }
+
+    await styleFile.writeAsString(jsonEncode(styleJson), flush: true);
+    return ActiveMapStyle(
+      stylePath: styleFile.path,
+      pack: activeStatus.spec,
+      hasOfflineTiles: activeStatus.installed,
+    );
+  }
+}
