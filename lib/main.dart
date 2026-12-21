@@ -1,18 +1,18 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
+import 'core/config/app_preferences.dart';
 import 'core/config/low_ram_config.dart';
 import 'core/db/app_database.dart';
 import 'core/io/google_maps_io_service.dart';
+import 'core/io/pin_export_service.dart';
 import 'core/io/pin_import_service.dart';
 import 'core/io/share_intent_service.dart';
 import 'core/map/map_pack_manager.dart';
@@ -59,10 +59,25 @@ class _PinMapAppState extends State<PinMapApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'MyMap',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: Colors.teal,
         useMaterial3: true,
         visualDensity: VisualDensity.standard,
+        cardTheme: CardThemeData(
+          elevation: 1.5,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        bottomSheetTheme: const BottomSheetThemeData(
+          showDragHandle: true,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
       home: HomeShell(db: widget.db),
     );
@@ -82,6 +97,7 @@ class _HomeShellState extends State<HomeShell> {
   late final ShareIntentService _shareIntentService;
   late final MapPackManager _packManager;
   final _mapsIo = GoogleMapsIoService();
+  final _exportService = const PinExportService();
   final _routeService = RouteService();
   final _voiceSearch = const VoiceSearchService();
   LongdoSearchService _longdoSearch = LongdoSearchService();
@@ -89,6 +105,9 @@ class _HomeShellState extends State<HomeShell> {
   final Map<String, SyncConflict> _cachedConflicts = {};
   final ValueNotifier<MapFocusRequest?> _mapFocusRequest = ValueNotifier(null);
   StreamSubscription<IncomingSharePayload>? _shareSub;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  bool _isOffline = false;
+  DateTime? _lastBackPress;
 
   int _tabIndex = 0;
   int _packVersion = 0;
@@ -108,10 +127,12 @@ class _HomeShellState extends State<HomeShell> {
     _importService = PinImportService(widget.db);
     _packManager = MapPackManager(widget.db);
     unawaited(_packManager.loadHighRamMode());
+    unawaited(AppPreferences.load(widget.db));
     unawaited(_reloadLongdoService());
     _shareIntentService = ShareIntentService();
     _shareSub = _shareIntentService.stream.listen(_handleIncomingShare);
     unawaited(_shareIntentService.initialize());
+    unawaited(_initConnectivityMonitor());
     unawaited(
       PlaceLandmarkSeeder(widget.db).seedIfEmpty().then((inserted) {
         if (inserted > 0 && mounted) {
@@ -121,11 +142,27 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _initConnectivityMonitor() async {
+    try {
+      final initial = await Connectivity().checkConnectivity();
+      if (mounted) {
+        setState(() => _isOffline = initial.every((r) => r == ConnectivityResult.none));
+      }
+      _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+        if (!mounted) return;
+        setState(() => _isOffline = results.every((r) => r == ConnectivityResult.none));
+      });
+    } catch (_) {
+      // Safe no-op in unit tests without connectivity platform channel.
+    }
+  }
+
   @override
   void dispose() {
     _searchDebounce?.cancel();
     _listSearchCtrl.dispose();
     _shareSub?.cancel();
+    _connectivitySub?.cancel();
     _shareIntentService.dispose();
     _mapFocusRequest.dispose();
     super.dispose();
@@ -191,70 +228,163 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _exportKml() async {
-    final pins = await widget.db.getAllActivePins();
+  Future<void> _openExportSheet(PinExportFormat initialFormat) async {
+    final allPins = await widget.db.getAllActivePins();
     if (!mounted) return;
-    if (pins.isEmpty) {
+    if (allPins.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ยังไม่มีหมุดสำหรับส่งออก KML')),
-      );
-      return;
-    }
-    final records = pins
-        .map(
-          (p) => PinRecord(
-            houseNo: p.houseNo,
-            moo: p.moo,
-            note: p.note,
-            lat: p.lat,
-            lng: p.lng,
-          ),
-        )
-        .toList(growable: false);
-    await _mapsIo.exportKmlAndShare(records, fileName: 'khonkaen_house_pins');
-  }
-
-  Future<void> _exportCsv() async {
-    final pins = await widget.db.getAllActivePins();
-    if (!mounted) return;
-    if (pins.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ยังไม่มีหมุดสำหรับส่งออก CSV')),
+        const SnackBar(content: Text('ยังไม่มีหมุดสำหรับส่งออก')),
       );
       return;
     }
 
-    String esc(String? v) {
-      final s = (v ?? '').replaceAll('"', '""');
-      return '"$s"';
-    }
+    final districts = allPins
+        .map((p) => p.district.trim())
+        .where((d) => d.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final zones = allPins
+        .map((p) => (p.zoneCode ?? '').trim())
+        .where((z) => z.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
 
-    final buf = StringBuffer()
-      ..writeln('house_no,moo,road_or_soi,subdistrict,district,province,zone_code,visit_status,ref_code,note,lat,lng,sync_status');
-    for (final pin in pins) {
-      buf.writeln([
-        esc(pin.houseNo),
-        esc(pin.moo),
-        esc(pin.roadOrSoi),
-        esc(pin.subdistrict),
-        esc(pin.district),
-        esc(pin.province),
-        esc(pin.zoneCode),
-        esc(pin.visitStatus),
-        esc(pin.refCode),
-        esc(pin.note),
-        pin.lat.toStringAsFixed(6),
-        pin.lng.toStringAsFixed(6),
-        esc(pin.syncStatus),
-      ].join(','));
-    }
+    var format = initialFormat;
+    String? visitStatus;
+    String? district;
+    String? zone;
 
-    final dir = await getTemporaryDirectory();
-    final file = File(p.join(dir.path, 'mymap_house_pins.csv'));
-    // Prepend UTF-8 BOM (EF BB BF) so Excel on Windows/Mac displays Thai cleanly.
-    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(buf.toString())];
-    await file.writeAsBytes(bytes, flush: true);
-    await Share.shareXFiles([XFile(file.path)], text: 'รายงานหมุดบ้านเลขที่ MyMap (CSV)');
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final filtered = PinExportService.filterPins(
+            allPins,
+            visitStatus: visitStatus,
+            district: district,
+            zoneCode: zone,
+          );
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'ส่งออกพิกัดหมุดบ้านเลขที่',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                  Text('รูปแบบไฟล์', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('KML (Google Maps)'),
+                        selected: format == PinExportFormat.kml,
+                        onSelected: (_) => setSheetState(() => format = PinExportFormat.kml),
+                      ),
+                      ChoiceChip(
+                        label: const Text('CSV (Excel)'),
+                        selected: format == PinExportFormat.csv,
+                        onSelected: (_) => setSheetState(() => format = PinExportFormat.csv),
+                      ),
+                      ChoiceChip(
+                        label: const Text('GeoJSON (GIS)'),
+                        selected: format == PinExportFormat.geojson,
+                        onSelected: (_) => setSheetState(() => format = PinExportFormat.geojson),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text('สถานะการเยี่ยม', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('ทั้งหมด'),
+                        selected: visitStatus == null,
+                        onSelected: (_) => setSheetState(() => visitStatus = null),
+                      ),
+                      ChoiceChip(
+                        label: const Text('รอเยี่ยม'),
+                        selected: visitStatus == 'PENDING_VISIT',
+                        onSelected: (_) => setSheetState(() => visitStatus = 'PENDING_VISIT'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('เยี่ยมแล้ว'),
+                        selected: visitStatus == 'VISITED',
+                        onSelected: (_) => setSheetState(() => visitStatus = 'VISITED'),
+                      ),
+                    ],
+                  ),
+                  if (districts.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      initialValue: district,
+                      decoration: const InputDecoration(
+                        labelText: 'กรองตามอำเภอ',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('ทุกอำเภอ')),
+                        ...districts.map((d) => DropdownMenuItem(value: d, child: Text('อ.$d'))),
+                      ],
+                      onChanged: (v) => setSheetState(() => district = v),
+                    ),
+                  ],
+                  if (zones.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      initialValue: zone,
+                      decoration: const InputDecoration(
+                        labelText: 'กรองตามโซน',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('ทุกโซน')),
+                        ...zones.map((z) => DropdownMenuItem(value: z, child: Text(z))),
+                      ],
+                      onChanged: (v) => setSheetState(() => zone = v),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: filtered.isEmpty
+                          ? null
+                          : () async {
+                              Navigator.of(ctx).pop();
+                              final tagParts = <String>[
+                                if (zone != null) zone!,
+                                if (visitStatus != null) visitStatus!.toLowerCase(),
+                              ];
+                              await _exportService.exportAndShare(
+                                filtered,
+                                format: format,
+                                tagSuffix: tagParts.join('_'),
+                              );
+                            },
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: Text('ส่งออก ${filtered.length} หมุด (${format.name.toUpperCase()})'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _runQuickSync() async {
@@ -322,6 +452,7 @@ class _HomeShellState extends State<HomeShell> {
     double zoom = 15.0,
     String? label,
     bool startInAppNav = false,
+    bool showActionSheet = false,
     String? landmarkId,
     String? pinId,
   }) {
@@ -332,6 +463,7 @@ class _HomeShellState extends State<HomeShell> {
       zoom: zoom,
       label: label,
       startInAppNav: startInAppNav,
+      showActionSheet: showActionSheet,
       landmarkId: landmarkId,
       pinId: pinId,
     );
@@ -478,6 +610,7 @@ class _HomeShellState extends State<HomeShell> {
               entry.lng!,
               zoom: entry.zoom ?? 15.5,
               label: entry.label,
+              showActionSheet: true,
             );
           }
         },
@@ -491,6 +624,18 @@ class _HomeShellState extends State<HomeShell> {
                 Navigator.of(ctx).pop();
               }
             },
+          );
+        },
+        onDirectVoiceNavigate: (lat, lng, label) {
+          if (Navigator.of(ctx).canPop()) {
+            Navigator.of(ctx).pop();
+          }
+          _flyToLocation(
+            lat,
+            lng,
+            zoom: 16.0,
+            label: label,
+            startInAppNav: true,
           );
         },
         onQuickPinFromSearch: (lat, lng, label, address) async {
@@ -547,7 +692,28 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_tabIndex != 0) {
+          setState(() => _tabIndex = 0);
+          return;
+        }
+        final now = DateTime.now();
+        if (_lastBackPress == null || now.difference(_lastBackPress!) > const Duration(seconds: 2)) {
+          _lastBackPress = now;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('กดย้อนกลับอีกครั้งเพื่อออกจาก MyMap'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Scaffold(
       // Map tab uses full-screen floating search bar for maximum map area.
       appBar: _tabIndex == 0
           ? null
@@ -586,33 +752,57 @@ class _HomeShellState extends State<HomeShell> {
             syncing: _syncing,
             onSyncNow: _runQuickSync,
             onImportFile: _pickAndImportFile,
-            onExportKml: _exportKml,
-            onExportCsv: _exportCsv,
+            onExportKml: () => _openExportSheet(PinExportFormat.kml),
+            onExportCsv: () => _openExportSheet(PinExportFormat.csv),
+            onExportGeoJson: () => _openExportSheet(PinExportFormat.geojson),
             onOpenMapPacks: _openMapPacksScreen,
             onOpenSyncSettings: _openSyncSettings,
           ),
       },
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map),
-            label: 'แผนที่',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.list_alt_outlined),
-            selectedIcon: Icon(Icons.list_alt),
-            label: 'รายการ',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.analytics_outlined),
-            selectedIcon: Icon(Icons.analytics),
-            label: 'สรุปงาน',
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_isOffline)
+            Container(
+              width: double.infinity,
+              color: const Color(0xFF263238),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.cloud_off, size: 14, color: Colors.white70),
+                  SizedBox(width: 6),
+                  Text(
+                    'โหมดออฟไลน์ · ใช้แผนที่ ค้นหา และนำทางในเครื่องได้ปกติ',
+                    style: TextStyle(fontSize: 11.5, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          NavigationBar(
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (i) => setState(() => _tabIndex = i),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.map_outlined),
+                selectedIcon: Icon(Icons.map),
+                label: 'แผนที่',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.list_alt_outlined),
+                selectedIcon: Icon(Icons.list_alt),
+                label: 'รายการ',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.analytics_outlined),
+                selectedIcon: Icon(Icons.analytics),
+                label: 'สรุปงาน',
+              ),
+            ],
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -945,6 +1135,7 @@ class _QuickOfflineSearchSheet extends StatefulWidget {
     required this.onSelectPin,
     required this.onSelectHistoryLocation,
     required this.onNavigateRequested,
+    required this.onDirectVoiceNavigate,
     required this.onQuickPinFromSearch,
     this.autoStartVoice = false,
   });
@@ -961,6 +1152,7 @@ class _QuickOfflineSearchSheet extends StatefulWidget {
   final ValueChanged<HousePin> onSelectPin;
   final ValueChanged<SearchHistoryEntry> onSelectHistoryLocation;
   final void Function(double lat, double lng, String label) onNavigateRequested;
+  final void Function(double lat, double lng, String label) onDirectVoiceNavigate;
   final Future<void> Function(double lat, double lng, String label, String address)
       onQuickPinFromSearch;
 
@@ -979,7 +1171,11 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
     ('fuel', 'ปั๊มน้ำมัน'),
     ('hospital', 'รพ./คลินิก'),
     ('market', 'ห้าง/ตลาด/7-11'),
+    ('restaurant', 'ร้านอาหาร'),
     ('cafe', 'คาเฟ่'),
+    ('lodging', 'ที่พัก/โรงแรม'),
+    ('auto', 'ซ่อมรถ/EV'),
+    ('tourism', 'ท่องเที่ยว'),
   ];
 
   final _ctrl = TextEditingController();
@@ -1008,7 +1204,8 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
     unawaited(_loadHistory());
     unawaited(_resolveUserGps());
     if (widget.autoStartVoice) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 220));
         if (mounted) unawaited(_startVoiceSearch());
       });
     }
@@ -1016,6 +1213,7 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
 
   Future<void> _startVoiceSearch() async {
     if (_listeningVoice) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _listeningVoice = true);
     try {
       final res = await widget.voiceSearch.listen();
@@ -1028,19 +1226,109 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
       }
       if (res.hasText) {
         final spoken = res.text!;
-        _ctrl.text = spoken;
-        _ctrl.selection = TextSelection.fromPosition(
-          TextPosition(offset: spoken.length),
-        );
+        final cmd = SmartSearchHelper.parseVoiceCommand(spoken);
         final items = await _historyService.addQuery(spoken);
         if (mounted) {
           setState(() => _history = items);
+        }
+
+        if (cmd.isNav) {
+          final target = await _resolveBestVoiceNavTarget(cmd, spoken);
+          if (!mounted) return;
+          if (target != null) {
+            unawaited(widget.voiceSearch.speakConfirmation('กำลังนำทางไป ${target.label}'));
+            unawaited(
+              _historyService.bumpEntry(
+                SearchHistoryEntry(
+                  kind: SearchHistoryKind.landmark,
+                  label: target.label,
+                  subtitle: 'นำทางด้วยเสียง',
+                  lat: target.lat,
+                  lng: target.lng,
+                  zoom: 16.0,
+                  timestampMs: DateTime.now().millisecondsSinceEpoch,
+                ),
+              ),
+            );
+            widget.onDirectVoiceNavigate(target.lat, target.lng, target.label);
+            return;
+          }
+          unawaited(widget.voiceSearch.speakConfirmation('ไม่พบปลายทางที่ระบุ กรุณาลองพูดใหม่อีกครั้ง'));
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('ไม่พบปลายทาง "$spoken" — ลองเลือกจากรายการด้านล่าง')),
+            );
+          }
+        }
+
+        _ctrl.text = cmd.query;
+        _ctrl.selection = TextSelection.fromPosition(
+          TextPosition(offset: cmd.query.length),
+        );
+        if (cmd.category != null) {
+          setState(() => _selectedCategory = cmd.category);
         }
         _triggerSearch(immediate: true);
       }
     } finally {
       if (mounted) setState(() => _listeningVoice = false);
     }
+  }
+
+  Future<({double lat, double lng, String label})?> _resolveBestVoiceNavTarget(
+    ({bool isNav, String query, String? category, bool wantNearest}) cmd,
+    String rawSpoken,
+  ) async {
+    // 1. Offline pins (if searching a specific house number / text without category)
+    if (cmd.category == null && cmd.query.isNotEmpty) {
+      final pins = await widget.db.searchPins(cmd.query, limit: 5);
+      if (pins.isNotEmpty) {
+        pins.sort((a, b) => RouteService.haversineKm(_refLat, _refLng, a.lat, a.lng)
+            .compareTo(RouteService.haversineKm(_refLat, _refLng, b.lat, b.lng)));
+        final p = pins.first;
+        return (
+          lat: p.lat,
+          lng: p.lng,
+          label: 'บ้านเลขที่ ${p.houseNo}${p.moo.isNotEmpty ? ' ม.${p.moo}' : ''}',
+        );
+      }
+    }
+
+    // 2. Offline landmarks / nearest category POI (sorted closest first in SQLite)
+    final lms = await widget.db.searchLandmarks(
+      cmd.query,
+      category: cmd.category,
+      nearLat: _refLat,
+      nearLng: _refLng,
+      limit: 5,
+    );
+    if (lms.isNotEmpty) {
+      final best = lms.first;
+      return (lat: best.lat, lng: best.lng, label: best.name);
+    }
+
+    // 3. Online Longdo Map fallback (e.g. "ร้านอาหาร ใกล้สุด", specific shops/addresses)
+    if (widget.longdoSearch.isConfigured) {
+      try {
+        final q = cmd.query.isNotEmpty ? cmd.query : rawSpoken;
+        final hits = await widget.longdoSearch.search(
+          q,
+          nearLat: _refLat,
+          nearLng: _refLng,
+          limit: 5,
+        );
+        if (hits.isNotEmpty) {
+          final sorted = List<LongdoSearchPlace>.from(hits);
+          if (cmd.wantNearest) {
+            sorted.sort((a, b) => RouteService.haversineKm(_refLat, _refLng, a.lat, a.lng)
+                .compareTo(RouteService.haversineKm(_refLat, _refLng, b.lat, b.lng)));
+          }
+          final best = sorted.first;
+          return (lat: best.lat, lng: best.lng, label: best.name);
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<void> _resolveUserGps() async {
@@ -1112,7 +1400,11 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
       'fuel' => Icons.local_gas_station_outlined,
       'hospital' => Icons.local_hospital_outlined,
       'market' => Icons.storefront_outlined,
+      'restaurant' => Icons.restaurant_outlined,
       'cafe' => Icons.local_cafe_outlined,
+      'lodging' => Icons.hotel_outlined,
+      'auto' => Icons.car_repair_outlined,
+      'tourism' => Icons.park_outlined,
       _ => Icons.location_city_outlined,
     };
   }
@@ -1126,7 +1418,11 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
       'fuel' => 'ปั๊มน้ำมัน',
       'hospital' => 'รพ./คลินิก',
       'market' => 'ห้าง / ตลาด / 7-11 / ATM',
+      'restaurant' => 'ร้านอาหาร / ของกิน',
       'cafe' => 'คาเฟ่ / ร้านกาแฟ',
+      'lodging' => 'โรงแรม / รีสอร์ท / ที่พัก',
+      'auto' => 'อู่ซ่อมรถ / ศูนย์บริการ / ชาร์จ EV',
+      'tourism' => 'สถานที่ท่องเที่ยว / สวนสาธารณะ',
       _ => type,
     };
   }
@@ -1237,7 +1533,7 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
           children: [
             TextField(
               controller: _ctrl,
-              autofocus: true,
+              autofocus: !widget.autoStartVoice,
               textInputAction: TextInputAction.search,
               onChanged: (_) {
                 setState(() {});

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../../core/config/app_preferences.dart';
 import '../../core/routing/route_service.dart';
 
 typedef NavSpeechCallback = Future<void> Function(String text);
@@ -82,7 +83,7 @@ class InAppNavController extends ChangeNotifier {
     if (_tts != null) {
       try {
         await _tts.setLanguage('th-TH');
-        await _tts.setSpeechRate(0.5);
+        await _tts.setSpeechRate(AppPreferences.ttsSpeechRate);
       } catch (_) {}
     }
 

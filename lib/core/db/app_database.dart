@@ -337,7 +337,11 @@ class AppDatabase extends _$AppDatabase {
     'fuel',
     'hospital',
     'market',
+    'restaurant',
     'cafe',
+    'lodging',
+    'auto',
+    'tourism',
   ];
 
   Future<List<PlaceLandmark>> searchLandmarks(
@@ -356,7 +360,7 @@ class AppDatabase extends _$AppDatabase {
     String categorySql(String alias) {
       if (cat == null) return '';
       if (cat == 'village') {
-        return " AND $alias.place_type NOT IN ('justice','government','temple','school','fuel','hospital','market','cafe')";
+        return " AND $alias.place_type NOT IN ('justice','government','temple','school','fuel','hospital','market','restaurant','cafe','lodging','auto','tourism')";
       }
       return ' AND $alias.place_type = ?';
     }

@@ -9,11 +9,14 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/google_maps_io_service.dart';
 import '../../core/map/map_pack_manager.dart';
 import '../../core/routing/route_service.dart';
+import '../../core/search/smart_search_helper.dart';
+import '../../core/search/voice_search_service.dart';
 import '../navigation/in_app_nav_controller.dart';
 import '../pins/pin_editor_sheet.dart';
 import '../routing/multi_stop_sheet.dart';
@@ -26,6 +29,7 @@ class MapFocusRequest {
     this.zoom = 14.5,
     this.label,
     this.startInAppNav = false,
+    this.showActionSheet = false,
     this.landmarkId,
     this.pinId,
   });
@@ -35,6 +39,7 @@ class MapFocusRequest {
   final double zoom;
   final String? label;
   final bool startInAppNav;
+  final bool showActionSheet;
   final String? landmarkId;
   final String? pinId;
 }
@@ -74,6 +79,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   final _mapsIo = GoogleMapsIoService();
   final _routeService = RouteService();
+  final _voiceSearch = const VoiceSearchService();
   MapLibreMapController? _controller;
   ViewportPinLoader? _loader;
   ActiveMapStyle? _activeStyle;
@@ -90,6 +96,7 @@ class _MapScreenState extends State<MapScreen> {
   bool _crosshairMode = false;
   LatLng? _crosshairTarget;
   String? _crosshairAddress;
+  HousePin? _movingPin;
   ({HousePin pin, double meters})? _nearbyPendingPin;
   String? _dismissedNearbyPinId;
   bool _routing = false;
@@ -155,6 +162,12 @@ class _MapScreenState extends State<MapScreen> {
       await _showLandmarkBottomSheet(req.landmarkId!);
     } else if (req.pinId != null) {
       await _showPinBottomSheet(req.pinId!);
+    } else if (req.showActionSheet) {
+      await _showLocationActionSheet(
+        lat: req.lat,
+        lng: req.lng,
+        label: req.label ?? 'พิกัดที่เลือก',
+      );
     }
   }
 
@@ -371,6 +384,101 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  Future<void> _showLocationActionSheet({
+    required double lat,
+    required double lng,
+    required String label,
+  }) async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(ctx).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              Text(
+                'พิกัด: ${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1B5E20)),
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _navigateDirectlyTo(toLat: lat, toLng: lng, label: label);
+                      },
+                      icon: const Icon(Icons.navigation, size: 18),
+                      label: const Text('นำทางในแอป'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        _mapsIo.openInGoogleMaps(
+                          lat: lat,
+                          lng: lng,
+                          label: label,
+                          navigationMode: true,
+                        );
+                      },
+                      icon: const Icon(Icons.map_outlined, size: 18),
+                      label: const Text('Google Maps'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _sheetQuickAction(
+                    icon: Icons.alt_route,
+                    label: 'ดูเส้นทาง',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _showRouteTo(toLat: lat, toLng: lng, label: label);
+                    },
+                  ),
+                  _sheetQuickAction(
+                    icon: Icons.add_location_alt_outlined,
+                    label: 'ปักหมุดจุดนี้',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _addPinAtCoords(LatLng(lat, lng));
+                    },
+                  ),
+                  _sheetQuickAction(
+                    icon: Icons.share_outlined,
+                    label: 'แชร์ LINE',
+                    onTap: () => _mapsIo.shareLocationLink(
+                      lat: lat,
+                      lng: lng,
+                      title: label,
+                    ),
+                  ),
+                  _sheetQuickAction(
+                    icon: Icons.copy,
+                    label: 'คัดลอกพิกัด',
+                    onTap: () => _copyCoords(lat, lng),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showLandmarkBottomSheet(String landmarkId) async {
     final lm = await widget.db.getLandmarkById(landmarkId);
     if (lm == null || !mounted) return;
@@ -382,7 +490,11 @@ class _MapScreenState extends State<MapScreen> {
       'fuel' => 'ปั๊มน้ำมัน',
       'hospital' => 'โรงพยาบาล / คลินิก',
       'market' => 'ห้าง / ตลาด / 7-11 / ATM',
+      'restaurant' => 'ร้านอาหาร / ของกิน',
       'cafe' => 'คาเฟ่ / ร้านกาแฟ',
+      'lodging' => 'โรงแรม / รีสอร์ท / ที่พัก',
+      'auto' => 'อู่ซ่อมรถ / ศูนย์บริการ / ชาร์จ EV',
+      'tourism' => 'สถานที่ท่องเที่ยว / สวนสาธารณะ',
       _ => lm.placeType,
     };
 
@@ -569,22 +681,56 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _enterCrosshairMode() async {
-    final cam = _controller?.cameraPosition?.target;
+  Future<void> _enterCrosshairMode({HousePin? movePin}) async {
+    final target = movePin != null
+        ? LatLng(movePin.lat, movePin.lng)
+        : (_controller?.cameraPosition?.target ??
+            LatLng(
+              _activeStyle?.pack.centerLat ?? 15.89,
+              _activeStyle?.pack.centerLng ?? 102.63,
+            ));
+    if (movePin != null) {
+      await _controller?.animateCamera(
+        CameraUpdate.newLatLngZoom(target, 17.0),
+      );
+    }
+    if (!mounted) return;
     setState(() {
       _crosshairMode = true;
-      _crosshairTarget = cam ??
-          LatLng(
-            _activeStyle?.pack.centerLat ?? 15.89,
-            _activeStyle?.pack.centerLng ?? 102.63,
-          );
+      _movingPin = movePin;
+      _crosshairTarget = target;
+      _crosshairAddress = null;
     });
+    unawaited(_updateCrosshairAddress(target));
   }
 
   Future<void> _confirmCrosshairPin() async {
     final cam = _controller?.cameraPosition?.target ?? _crosshairTarget;
     if (cam == null) return;
-    setState(() => _crosshairMode = false);
+    final moving = _movingPin;
+    setState(() {
+      _crosshairMode = false;
+      _movingPin = null;
+    });
+
+    if (moving != null) {
+      await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(moving.id))).write(
+        HousePinsCompanion(
+          lat: Value(cam.latitude),
+          lng: Value(cam.longitude),
+          syncStatus: const Value('PENDING'),
+          updatedAt: Value(DateTime.now().toUtc()),
+        ),
+      );
+      await _loader?.refreshNow();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ย้ายตำแหน่งหมุดบ้านเลขที่ ${moving.houseNo} แล้ว')),
+        );
+      }
+      return;
+    }
+
     final saved = await PinEditorSheet.show(
       context,
       db: widget.db,
@@ -692,6 +838,75 @@ class _MapScreenState extends State<MapScreen> {
       _navController = null;
       _followNavCamera = true;
     });
+  }
+
+  Future<void> _handleInNavVoiceCommand() async {
+    final res = await _voiceSearch.listen(
+      prompt: 'พูดคำสั่ง เช่น หยุดนำทาง, ปิดเสียง, โหมดกลางคืน, ปักหมุดตรงนี้...',
+    );
+    if (!mounted || !res.hasText) return;
+    final spoken = res.text!;
+    final action = SmartSearchHelper.parseVoiceControlAction(spoken);
+    switch (action) {
+      case VoiceControlAction.stopNavigation:
+        _stopInAppNavigation();
+        unawaited(_voiceSearch.speakConfirmation('หยุดนำทางแล้ว'));
+        return;
+      case VoiceControlAction.muteVoice:
+        if (_navController?.voiceEnabled == true) {
+          _navController!.toggleVoice();
+        }
+        return;
+      case VoiceControlAction.unmuteVoice:
+        if (_navController?.voiceEnabled == false) {
+          _navController!.toggleVoice();
+        }
+        unawaited(_voiceSearch.speakConfirmation('เปิดเสียงนำทางแล้ว'));
+        return;
+      case VoiceControlAction.darkMode:
+        await _setMapMode(satellite: false, dark: true);
+        unawaited(_voiceSearch.speakConfirmation('เปิดโหมดกลางคืนแล้ว'));
+        return;
+      case VoiceControlAction.normalMode:
+        await _setMapMode(satellite: false, dark: false);
+        unawaited(_voiceSearch.speakConfirmation('เปิดโหมดปกติแล้ว'));
+        return;
+      case VoiceControlAction.satelliteMode:
+        await _setMapMode(satellite: true, dark: false);
+        unawaited(_voiceSearch.speakConfirmation('เปิดโหมดดาวเทียมแล้ว'));
+        return;
+      case VoiceControlAction.pinHere:
+        final pos = await _getCurrentPosition();
+        if (!mounted) return;
+        final target = pos != null
+            ? LatLng(pos.latitude, pos.longitude)
+            : (_controller?.cameraPosition?.target ?? const LatLng(15.8167, 102.5989));
+        unawaited(_voiceSearch.speakConfirmation('เปิดหน้าปักหมุดแล้ว'));
+        await _addPinAtCoords(target);
+        return;
+      case VoiceControlAction.none:
+        // Allow changing destination mid-navigation by voice!
+        final cmd = SmartSearchHelper.parseVoiceCommand(spoken);
+        final origin = _lastGpsPosition ?? await _getCurrentPosition();
+        final refLat = origin?.latitude ?? _controller?.cameraPosition?.target.latitude ?? 15.8167;
+        final refLng = origin?.longitude ?? _controller?.cameraPosition?.target.longitude ?? 102.5989;
+        final lms = await widget.db.searchLandmarks(
+          cmd.query,
+          category: cmd.category,
+          nearLat: refLat,
+          nearLng: refLng,
+          limit: 3,
+        );
+        if (!mounted) return;
+        if (lms.isNotEmpty) {
+          final best = lms.first;
+          unawaited(_voiceSearch.speakConfirmation('กำลังเปลี่ยนเส้นทางไป ${best.name}'));
+          await _navigateDirectlyTo(toLat: best.lat, toLng: best.lng, label: best.name);
+        } else {
+          unawaited(_voiceSearch.speakConfirmation('ไม่พบสถานที่ดังกล่าว กรุณาลองใหม่อีกครั้ง'));
+        }
+        return;
+    }
   }
 
   Future<void> _clearActiveRoute() async {
@@ -895,8 +1110,14 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _checkNearbyPendingPin(double lat, double lng) async {
-    const radiusMeters = 300.0;
-    const delta = 0.004; // ~440 m
+    final radiusMeters = AppPreferences.proximityAlertMeters;
+    if (radiusMeters <= 0) {
+      if (_nearbyPendingPin != null && mounted) {
+        setState(() => _nearbyPendingPin = null);
+      }
+      return;
+    }
+    final delta = (radiusMeters / 111000.0) + 0.001;
     final candidates = await widget.db.getPinsInBounds(
       south: lat - delta,
       north: lat + delta,
@@ -1074,6 +1295,14 @@ class _MapScreenState extends State<MapScreen> {
                       },
                     ),
                   _sheetQuickAction(
+                    icon: Icons.open_with,
+                    label: 'ย้ายจุด',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _enterCrosshairMode(movePin: pin);
+                    },
+                  ),
+                  _sheetQuickAction(
                     icon: Icons.alt_route,
                     label: 'ดูเส้นทาง',
                     onTap: () {
@@ -1222,6 +1451,11 @@ class _MapScreenState extends State<MapScreen> {
                                 ),
                               ],
                             ),
+                          ),
+                          IconButton(
+                            tooltip: 'สั่งงานด้วยเสียงระหว่างนำทาง',
+                            onPressed: _handleInNavVoiceCommand,
+                            icon: const Icon(Icons.mic_none, color: Colors.white),
                           ),
                           IconButton(
                             tooltip: _headingUpNav
@@ -1639,8 +1873,11 @@ class _MapScreenState extends State<MapScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'เลื่อนแผนที่ให้ปลายหมุดตรงหลังคาบ้าน'
-                      '${_crosshairTarget != null ? ' (${_crosshairTarget!.latitude.toStringAsFixed(5)}, ${_crosshairTarget!.longitude.toStringAsFixed(5)})' : ''}',
+                      _movingPin != null
+                          ? 'ย้ายตำแหน่งหมุดบ้านเลขที่ ${_movingPin!.houseNo}${_movingPin!.moo.isNotEmpty ? ' ม.${_movingPin!.moo}' : ''}'
+                              '${_crosshairTarget != null ? ' (${_crosshairTarget!.latitude.toStringAsFixed(5)}, ${_crosshairTarget!.longitude.toStringAsFixed(5)})' : ''}'
+                          : 'เลื่อนแผนที่ให้ปลายหมุดตรงหลังคาบ้าน'
+                              '${_crosshairTarget != null ? ' (${_crosshairTarget!.latitude.toStringAsFixed(5)}, ${_crosshairTarget!.longitude.toStringAsFixed(5)})' : ''}',
                       style: Theme.of(context).textTheme.bodySmall,
                       textAlign: TextAlign.center,
                     ),
@@ -1659,7 +1896,10 @@ class _MapScreenState extends State<MapScreen> {
                     Row(
                       children: [
                         OutlinedButton(
-                          onPressed: () => setState(() => _crosshairMode = false),
+                          onPressed: () => setState(() {
+                            _crosshairMode = false;
+                            _movingPin = null;
+                          }),
                           child: const Text('ยกเลิก'),
                         ),
                         const SizedBox(width: 8),
@@ -1673,7 +1913,7 @@ class _MapScreenState extends State<MapScreen> {
                           child: FilledButton.icon(
                             onPressed: _confirmCrosshairPin,
                             icon: const Icon(Icons.check, size: 18),
-                            label: const Text('ยืนยันจุดนี้'),
+                            label: Text(_movingPin != null ? 'บันทึกตำแหน่งใหม่' : 'ยืนยันจุดนี้'),
                           ),
                         ),
                       ],

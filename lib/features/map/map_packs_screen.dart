@@ -27,8 +27,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   int _provinceRoadsBytes = 0;
   bool _isanRoadsInstalled = false;
   int _isanRoadsBytes = 0;
-  bool _isanPoisInstalled = false;
-  int _isanPoisBytes = 0;
+  Map<String, ({bool installed, int sizeBytes})> _poiPackStatuses = const {};
   bool _boundariesInstalled = false;
   int _boundariesBytes = 0;
   bool _offlineSatInstalled = false;
@@ -61,7 +60,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final highRam = await widget.manager.loadHighRamMode();
       final roadStatus = await widget.manager.getProvinceRoadGraphStatus();
       final isanRoadStatus = await widget.manager.getIsanRoadGraphStatus();
-      final isanPoisStatus = await widget.manager.getIsanPoisStatus();
+      final poiStatuses = await widget.manager.getAllPoiPackStatuses();
       final boundariesStatus = await widget.manager.getBoundariesPackStatus();
       final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
       Map<String, RemotePackMeta> remote = _remoteManifest;
@@ -81,8 +80,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _provinceRoadsBytes = roadStatus.sizeBytes;
           _isanRoadsInstalled = isanRoadStatus.installed;
           _isanRoadsBytes = isanRoadStatus.sizeBytes;
-          _isanPoisInstalled = isanPoisStatus.installed;
-          _isanPoisBytes = isanPoisStatus.sizeBytes;
+          _poiPackStatuses = poiStatuses;
           _boundariesInstalled = boundariesStatus.installed;
           _boundariesBytes = boundariesStatus.sizeBytes;
           _offlineSatInstalled = offlineSatStatus.installed;
@@ -436,29 +434,6 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     },
                   ),
                   _buildAddonCard(
-                    packId: '__th_northeast_pois__',
-                    title: 'จุดพิกัดหมู่บ้าน & สถานที่สำคัญภาคอีสาน (23,935 จุด)',
-                    description: 'ค้นหาหมู่บ้าน วัด โรงเรียน ปั๊มน้ำมัน รพ. ตลาด คาเฟ่ ทั่วภาคอีสานแบบออฟไลน์ (~0.5 MB)',
-                    installed: _isanPoisInstalled,
-                    sizeBytes: _isanPoisBytes,
-                    installedSuffix: 'นำเข้าจุดพิกัดภาคอีสานลงฐานข้อมูลค้นหาแล้ว',
-                    downloadLabel: 'ดาวน์โหลดพิกัดภาคอีสาน',
-                    onDownload: () => _downloadCustomAddon(
-                      packId: '__th_northeast_pois__',
-                      successMessage: 'ดาวน์โหลดและนำเข้าจุดพิกัดภาคอีสาน (23,935 จุด) แล้ว',
-                      action: (url, onProg, token) => widget.manager.downloadAndImportIsanPois(
-                        baseUrl: url,
-                        onProgress: onProg,
-                        cancelToken: token,
-                      ),
-                    ),
-                    onDelete: () async {
-                      await widget.manager.deleteIsanPoisPack();
-                      _changed = true;
-                      await _reload(fetchManifest: false);
-                    },
-                  ),
-                  _buildAddonCard(
                     packId: '__kk_boundaries__',
                     title: 'เส้นแบ่งเขตการปกครอง จ.ขอนแก่น (26 อำเภอ / 199 ตำบล)',
                     description: 'แสดงเส้นแบ่งเขตอำเภอและเส้นประแบ่งเขตตำบลซ้อนบนแผนที่ (~0.2 MB)',
@@ -504,6 +479,35 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                       await _reload(fetchManifest: false);
                     },
                   ),
+                  const SizedBox(height: 8),
+                  _sectionHeader(context, 'แพ็คจุดพิกัดหมู่บ้าน & สถานที่สำคัญ (รายภาค / ทั้งประเทศ)'),
+                  ...MapPackManager.poiPackCatalog.map((spec) {
+                    final st = _poiPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
+                    return _buildAddonCard(
+                      packId: '__${spec.id}__',
+                      title: spec.titleTh,
+                      description: spec.descriptionTh,
+                      installed: st.installed,
+                      sizeBytes: st.sizeBytes,
+                      installedSuffix: 'นำเข้า ${spec.pointCountLabel} ลงฐานข้อมูลค้นหาแล้ว',
+                      downloadLabel: 'ดาวน์โหลดแพ็คพิกัด',
+                      onDownload: () => _downloadCustomAddon(
+                        packId: '__${spec.id}__',
+                        successMessage: 'ดาวน์โหลดและนำเข้า ${spec.titleTh} เรียบร้อยแล้ว',
+                        action: (url, onProg, token) => widget.manager.downloadAndImportPoiPack(
+                          spec,
+                          baseUrl: url,
+                          onProgress: onProg,
+                          cancelToken: token,
+                        ),
+                      ),
+                      onDelete: () async {
+                        await widget.manager.deletePoiPack(spec);
+                        _changed = true;
+                        await _reload(fetchManifest: false);
+                      },
+                    );
+                  }),
                   _sectionHeader(context, 'แพ็คหลัก (Core Pack)'),
                   ...core.map(_buildPackCard),
                   const SizedBox(height: 12),

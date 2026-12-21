@@ -16,6 +16,7 @@ class SummaryTab extends StatelessWidget {
     required this.onImportFile,
     required this.onExportKml,
     required this.onExportCsv,
+    required this.onExportGeoJson,
     required this.onOpenMapPacks,
     required this.onOpenSyncSettings,
   });
@@ -26,6 +27,7 @@ class SummaryTab extends StatelessWidget {
   final VoidCallback onImportFile;
   final VoidCallback onExportKml;
   final VoidCallback onExportCsv;
+  final VoidCallback onExportGeoJson;
   final VoidCallback onOpenMapPacks;
   final VoidCallback onOpenSyncSettings;
 
@@ -161,8 +163,8 @@ class SummaryTab extends StatelessWidget {
                   const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.share_outlined),
-                    title: const Text('ส่งออกหมุดทั้งหมดเป็น KML (แชร์)'),
-                    subtitle: const Text('ส่งออกไฟล์ KML ไปยัง LINE หรือ Google Maps'),
+                    title: const Text('ส่งออก KML (Google Maps / Earth)'),
+                    subtitle: const Text('แยกสีหมุด + ข้อมูลครบทุกช่อง + เลือกกรองโซน/อำเภอได้'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: onExportKml,
                   ),
@@ -170,9 +172,17 @@ class SummaryTab extends StatelessWidget {
                   ListTile(
                     leading: const Icon(Icons.table_chart_outlined),
                     title: const Text('ส่งออกตาราง CSV (เปิดใน Excel)'),
-                    subtitle: const Text('รองรับภาษาไทย UTF-8 BOM ส่งออกรายงานภาคสนามได้ทันที'),
+                    subtitle: const Text('UTF-8 BOM + ลิงก์ Google Maps คลิกได้ + กรองก่อนส่งออก'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: onExportCsv,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.code_outlined),
+                    title: const Text('ส่งออก GeoJSON (QGIS / งาน GIS)'),
+                    subtitle: const Text('มาตรฐาน GeoJSON พร้อมข้อมูลหมุดและลิงก์พิกัดครบถ้วน'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: onExportGeoJson,
                   ),
                   const Divider(height: 1),
                   ListTile(

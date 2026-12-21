@@ -108,4 +108,42 @@ void main() {
     expect(svCbll!.$1, closeTo(16.0601, 1e-6));
     expect(svCbll.$2, closeTo(102.7302, 1e-6));
   });
+
+  test('SmartSearchHelper parses voice navigation & nearest-category commands', () {
+    final fuel = SmartSearchHelper.parseVoiceCommand('นำทางไป ปั๊มน้ำมัน ใกล้สุด');
+    expect(fuel.isNav, isTrue);
+    expect(fuel.category, 'fuel');
+    expect(fuel.wantNearest, isTrue);
+
+    final rest = SmartSearchHelper.parseVoiceCommand('พาไป ร้านอาหาร ใกล้ฉัน');
+    expect(rest.isNav, isTrue);
+    expect(rest.category, 'restaurant');
+    expect(rest.wantNearest, isTrue);
+
+    final court = SmartSearchHelper.parseVoiceCommand('นำทางไป ศาลจังหวัดพล');
+    expect(court.isNav, isTrue);
+    expect(court.query, 'ศาลจังหวัดพล');
+
+    final browse = SmartSearchHelper.parseVoiceCommand('วัด ใกล้สุด');
+    expect(browse.isNav, isFalse);
+    expect(browse.category, 'temple');
+    expect(browse.wantNearest, isTrue);
+
+    expect(
+      SmartSearchHelper.parseVoiceControlAction('หยุดนำทาง'),
+      VoiceControlAction.stopNavigation,
+    );
+    expect(
+      SmartSearchHelper.parseVoiceControlAction('ปิดเสียง'),
+      VoiceControlAction.muteVoice,
+    );
+    expect(
+      SmartSearchHelper.parseVoiceControlAction('โหมดกลางคืน'),
+      VoiceControlAction.darkMode,
+    );
+    expect(
+      SmartSearchHelper.parseVoiceControlAction('ปักหมุดตรงนี้'),
+      VoiceControlAction.pinHere,
+    );
+  });
 }

@@ -7,6 +7,16 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/io/camera_photo_service.dart';
+import '../../core/io/pin_import_service.dart';
+
+const List<String> kQuickFieldNotes = [
+  'บ้านปิด',
+  'ฝากข้างบ้าน',
+  'ไม่พบผู้พัก',
+  'ซอยแคบ',
+  'หมาดุ',
+  'นัดใหม่',
+];
 
 /// 8 core districts in Khon Kaen from docs/HANDOFF.md.
 const List<String> kKhonKaenCoreDistricts = [
@@ -358,6 +368,31 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     setState(() => _saving = true);
     try {
       final existing = widget.existingPin;
+      if (existing == null) {
+        final dupWarning = await _findDuplicateWarning(lat, lng);
+        if (dupWarning != null && mounted) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('พบหมุดที่อาจซ้ำกัน'),
+              content: Text('$dupWarning\n\nต้องการบันทึกเป็นหมุดใหม่เพิ่มหรือไม่?'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('ยกเลิก'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('บันทึกเพิ่ม'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true) {
+            return;
+          }
+        }
+      }
       final refText = _refCodeCtrl.text.trim();
       await widget.db.upsertPin(
         HousePinsCompanion(
@@ -389,6 +424,48 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<String?> _findDuplicateWarning(double lat, double lng) async {
+    const delta = 0.0005; // ~55 m
+    final nearby = await widget.db.getPinsInBounds(
+      south: lat - delta,
+      north: lat + delta,
+      west: lng - delta,
+      east: lng + delta,
+      limit: 20,
+    );
+    for (final p in nearby) {
+      final dist = PinImportService.haversineMeters(lat, lng, p.lat, p.lng);
+      if (dist <= 15.0) {
+        return 'พบหมุดเดิมอยู่ใกล้มาก: บ้านเลขที่ ${p.houseNo}${p.moo.isNotEmpty ? ' ม.${p.moo}' : ''} (ห่าง ${dist.round()} ม.)';
+      }
+    }
+    final house = _houseNoCtrl.text.trim().toLowerCase();
+    final moo = _mooCtrl.text.trim().toLowerCase();
+    final sub = _subdistrictCtrl.text.trim().toLowerCase();
+    if (house.isNotEmpty) {
+      final all = await widget.db.searchPins(_houseNoCtrl.text.trim(), limit: 20);
+      for (final p in all) {
+        if (p.houseNo.trim().toLowerCase() == house &&
+            p.moo.trim().toLowerCase() == moo &&
+            p.subdistrict.trim().toLowerCase() == sub) {
+          return 'มีหมุดบ้านเลขที่ ${p.houseNo}${p.moo.isNotEmpty ? ' ม.${p.moo}' : ''}${p.subdistrict.isNotEmpty ? ' ต.${p.subdistrict}' : ''} อยู่ในระบบแล้ว';
+        }
+      }
+    }
+    return null;
+  }
+
+  void _appendQuickNote(String tag) {
+    final cur = _noteCtrl.text.trim();
+    if (cur.contains(tag)) return;
+    setState(() {
+      _noteCtrl.text = cur.isEmpty ? tag : '$cur, $tag';
+      _noteCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: _noteCtrl.text.length),
+      );
+    });
   }
 
   Future<void> _softDelete() async {
@@ -619,6 +696,20 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: kQuickFieldNotes
+                    .map(
+                      (tag) => ActionChip(
+                        label: Text(tag, style: const TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _appendQuickNote(tag),
+                      ),
+                    )
+                    .toList(growable: false),
               ),
               const SizedBox(height: 8),
               Row(

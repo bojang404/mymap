@@ -1,13 +1,25 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/search/longdo_search_service.dart';
+import '../../core/search/search_history_service.dart';
+import '../../core/search/voice_search_service.dart';
 import '../../core/sync/sync_service.dart';
 
-/// Settings screen for configuring the Google Apps Script Web App URL / API key,
-/// triggering sync, and resolving `CONFLICT` pins.
+/// Unified Settings screen for MyMap:
+/// - Sync & Longdo API keys (with visibility toggles, connection tester, reset)
+/// - Navigation & field work preferences (proximity radar, Thai TTS speed)
+/// - Sync queue & conflict resolution
+/// - Storage breakdown, SQLite backup, and cache/history cleanup
 class SyncSettingsScreen extends StatefulWidget {
   const SyncSettingsScreen({
     super.key,
@@ -34,14 +46,23 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   final _urlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
   final _longdoKeyCtrl = TextEditingController();
+  final _voiceService = const VoiceSearchService();
   final Map<String, SyncConflict> _conflicts = {};
 
   bool _loading = true;
   bool _syncing = false;
+  bool _testingConnection = false;
+  bool _obscureSyncKey = true;
+  bool _obscureLongdoKey = true;
   bool _enablePhotoSync = LowRamConfig.enablePhotoSyncByDefault;
+  double _proximityMeters = AppPreferences.proximityAlertMeters;
+  double _ttsRate = AppPreferences.ttsSpeechRate;
   int _pendingCount = 0;
   List<HousePin> _conflictedPins = const [];
   String _lastPull = '-';
+  int _dbBytes = 0;
+  int _packsBytes = 0;
+  int _photosBytes = 0;
 
   @override
   void initState() {
@@ -58,15 +79,40 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     super.dispose();
   }
 
+  Future<int> _dirSize(Directory dir) async {
+    if (!await dir.exists()) return 0;
+    var total = 0;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is File) {
+        try {
+          total += await entity.length();
+        } catch (_) {}
+      }
+    }
+    return total;
+  }
+
   Future<void> _loadState() async {
     setState(() => _loading = true);
     try {
+      await AppPreferences.load(widget.db);
       final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
       final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
       final savedLongdo = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
       final lastPull = await widget.db.getSyncMeta('last_pull_cursor');
       final pending = await widget.db.getPendingSyncPins(limit: 500);
       final conflicts = await widget.db.getConflictedPins();
+
+      var dbSize = 0;
+      var packsSize = 0;
+      var photosSize = 0;
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        final dbFile = File(p.join(docs.path, 'osm_pinmap.sqlite'));
+        if (await dbFile.exists()) dbSize = await dbFile.length();
+        packsSize = await _dirSize(Directory(p.join(docs.path, 'map_packs')));
+        photosSize = await _dirSize(Directory(p.join(docs.path, 'pin_photos')));
+      } catch (_) {}
 
       if (!mounted) return;
       setState(() {
@@ -79,23 +125,99 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
         _longdoKeyCtrl.text = (savedLongdo != null && savedLongdo.isNotEmpty)
             ? savedLongdo
             : kLongdoApiKey;
+        _proximityMeters = AppPreferences.proximityAlertMeters;
+        _ttsRate = AppPreferences.ttsSpeechRate;
         _lastPull = (lastPull != null && lastPull.isNotEmpty) ? lastPull : 'ยังไม่เคยดึงข้อมูล';
         _pendingCount = pending.length;
         _conflictedPins = conflicts;
+        _dbBytes = dbSize;
+        _packsBytes = packsSize;
+        _photosBytes = photosSize;
       });
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _saveSettings() async {
+  Future<void> _saveSettings({bool showToast = true}) async {
     await widget.db.setSyncMeta(SyncSettingsScreen.metaWebAppUrl, _urlCtrl.text.trim());
     await widget.db.setSyncMeta(SyncSettingsScreen.metaApiKey, _apiKeyCtrl.text.trim());
     await widget.db.setSyncMeta(SyncSettingsScreen.metaLongdoApiKey, _longdoKeyCtrl.text.trim());
-    if (mounted) {
+    if (showToast && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('บันทึกการตั้งค่าแล้ว')),
       );
+    }
+  }
+
+  Future<void> _resetDefaults() async {
+    setState(() {
+      _urlCtrl.text = widget.defaultWebAppUrl;
+      _apiKeyCtrl.text = widget.defaultApiKey;
+      _longdoKeyCtrl.text = kLongdoApiKey;
+    });
+    await _saveSettings(showToast: false);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('คืนค่าเริ่มต้นของ URL และ API Key แล้ว')),
+      );
+    }
+  }
+
+  Future<void> _testConnections() async {
+    await _saveSettings(showToast: false);
+    setState(() => _testingConnection = true);
+    final results = <String>[];
+    try {
+      // 1. Test Google Apps Script endpoint
+      final url = _urlCtrl.text.trim();
+      if (url.isEmpty) {
+        results.add('• Google Sheets Sync: ยังไม่ได้ใส่ URL');
+      } else {
+        try {
+          final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 6), receiveTimeout: const Duration(seconds: 6)));
+          final resp = await dio.get<dynamic>(url, options: Options(responseType: ResponseType.plain));
+          if ((resp.statusCode ?? 500) < 400) {
+            results.add('• Google Sheets Sync: เชื่อมต่อได้ปกติ ✓');
+          } else {
+            results.add('• Google Sheets Sync: ตอบกลับ HTTP ${resp.statusCode}');
+          }
+        } catch (e) {
+          results.add('• Google Sheets Sync: เชื่อมต่อไม่สำเร็จ');
+        }
+      }
+
+      // 2. Test Longdo Map API key
+      final longdoKey = _longdoKeyCtrl.text.trim();
+      if (longdoKey.isEmpty) {
+        results.add('• Longdo Map API: ยังไม่ได้ใส่ API Key');
+      } else {
+        try {
+          final svc = LongdoSearchService(apiKey: longdoKey);
+          final hits = await svc.search('ขอนแก่น', limit: 1);
+          results.add(
+            hits.isNotEmpty
+                ? '• Longdo Map API: ใช้งานได้ปกติ ✓'
+                : '• Longdo Map API: ไม่พบผลลัพธ์ (ตรวจสอบคีย์)',
+          );
+        } catch (_) {
+          results.add('• Longdo Map API: เชื่อมต่อไม่สำเร็จ (ตรวจสอบเน็ต/คีย์)');
+        }
+      }
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('ผลการทดสอบการเชื่อมต่อ'),
+          content: Text(results.join('\n')),
+          actions: [
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('ตกลง')),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _testingConnection = false);
     }
   }
 
@@ -109,7 +231,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   }
 
   Future<void> _runSyncNow() async {
-    await _saveSettings();
+    await _saveSettings(showToast: false);
     setState(() => _syncing = true);
     try {
       final summary = await _buildService().syncAll(enablePhotoSync: _enablePhotoSync);
@@ -118,13 +240,13 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       }
       await _loadState();
       if (!mounted) return;
-      final msg = summary.offline
-          ? 'ไม่มีอินเทอร์เน็ต — ข้อมูลยังอยู่ในเครื่อง'
+      final text = summary.offline
+          ? 'ขณะนี้ออฟไลน์ ข้อมูลจะเก็บไว้ในคิวรอซิงก์'
           : summary.errors.isNotEmpty
-              ? 'ซิงก์ไม่สำเร็จ: ${summary.errors.first}'
-              : 'ซิงก์สำเร็จ: ส่ง ${summary.pushedCount}, รับ ${summary.pulledCount}'
-                  '${summary.conflicts.isNotEmpty ? ', ขัดแย้ง ${summary.conflicts.length}' : ''}';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+              ? 'ซิงก์ผิดพลาด: ${summary.errors.first}'
+              : 'ซิงก์เสร็จสิ้น: ส่ง ${summary.pushedCount}, รับ ${summary.pulledCount}, '
+                  'ขัดแย้ง ${summary.conflicts.length}, อัปโหลดรูป ${summary.photosUploaded}';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -133,38 +255,23 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   Future<void> _resolvePin(HousePin pin, {required bool keepServer}) async {
     setState(() => _syncing = true);
     try {
-      final service = _buildService();
-      final cached = _conflicts[pin.id];
-      if (keepServer && cached == null) {
-        // Re-pull from server to get latest record if conflict payload wasn't cached in RAM.
-        await widget.db.setSyncMeta('last_pull_cursor', '');
-        await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id)))
-            .write(const HousePinsCompanion(syncStatus: Value('SYNCED')));
-        await service.pullDelta();
+      final conflict = _conflicts[pin.id];
+      if (keepServer && conflict == null) {
+        await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id))).write(
+          const HousePinsCompanion(syncStatus: Value('SYNCED')),
+        );
       } else {
-        await service.resolveConflict(
+        await _buildService().resolveConflict(
           pin.id,
           keepServer: keepServer,
-          serverRecord: cached?.serverRecord,
+          serverRecord: conflict?.serverRecord,
         );
       }
       _conflicts.remove(pin.id);
       await _loadState();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              keepServer
-                  ? 'ใช้ข้อมูลจากเซิร์ฟเวอร์สำหรับบ้านเลขที่ ${pin.houseNo} แล้ว'
-                  : 'บังคับอัปเดตด้วยข้อมูลในเครื่องสำหรับบ้านเลขที่ ${pin.houseNo} แล้ว',
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('แก้รายการขัดแย้งไม่สำเร็จ: $e')),
+          SnackBar(content: Text(keepServer ? 'ใช้ข้อมูลจากเซิร์ฟเวอร์แล้ว' : 'บังคับอัปเดตด้วยข้อมูลในเครื่องแล้ว')),
         );
       }
     } finally {
@@ -172,130 +279,340 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     }
   }
 
+  Future<void> _backupDatabase() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final dbFile = File(p.join(docs.path, 'osm_pinmap.sqlite'));
+      if (!await dbFile.exists()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ไม่พบไฟล์ฐานข้อมูลสำหรับสำรอง')),
+          );
+        }
+        return;
+      }
+      final now = DateTime.now();
+      final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+      final tmp = await getTemporaryDirectory();
+      final outFile = File(p.join(tmp.path, 'mymap_backup_$stamp.sqlite'));
+      await dbFile.copy(outFile.path);
+      await Share.shareXFiles([XFile(outFile.path)], text: 'สำรองฐานข้อมูล MyMap ($stamp)');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('สำรองข้อมูลไม่สำเร็จ: $e')));
+      }
+    }
+  }
+
+  Future<void> _clearTempCache() async {
+    try {
+      final tmp = await getTemporaryDirectory();
+      if (await tmp.exists()) {
+        await for (final entity in tmp.list()) {
+          final name = p.basename(entity.path).toLowerCase();
+          if (name.startsWith('mymap_') || name.endsWith('.kml') || name.endsWith('.csv') || name.endsWith('.geojson') || name == 'shared_imports') {
+            try {
+              await entity.delete(recursive: true);
+            } catch (_) {}
+          }
+        }
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ล้างไฟล์แคชชั่วคราวเรียบร้อยแล้ว')),
+        );
+      }
+    } catch (_) {}
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes >= 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ตั้งค่าซิงก์และจัดการ Conflict')),
+      appBar: AppBar(title: const Text('ตั้งค่าแอป MyMap')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               children: [
-                TextField(
-                  controller: _urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Google Apps Script Web App URL',
-                    hintText: 'https://script.google.com/macros/s/.../exec',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _apiKeyCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'SYNC_API_KEY (ถ้าตั้งไว้ใน Apps Script)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _longdoKeyCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Longdo Map API Key (ค้นหาบ้านเลขที่/สถานที่ออนไลน์)',
-                    hintText: 'วาง API Key จาก map.longdo.com (แก้ไขได้ตลอด)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('เปิดซิงก์รูปภาพ (Opt-in)'),
-                  subtitle: const Text('ค่าเริ่มต้นปิดไว้เพื่อประหยัด RAM และเน็ตภาคสนาม'),
-                  value: _enablePhotoSync,
-                  onChanged: (v) => setState(() => _enablePhotoSync = v),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _syncing ? null : _saveSettings,
-                        child: const Text('บันทึกการตั้งค่า'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _syncing ? null : _runSyncNow,
-                        icon: _syncing
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.sync),
-                        label: const Text('ซิงก์ทันที'),
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 28),
-                Text('สถานะคิวซิงก์', style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 6),
-                Text('หมุดรอส่ง (PENDING): $_pendingCount รายการ'),
-                Text('หมุดขัดแย้ง (CONFLICT): ${_conflictedPins.length} รายการ'),
-                Text('ดึงข้อมูลล่าสุด: $_lastPull', style: Theme.of(context).textTheme.bodySmall),
-                if (_conflictedPins.isNotEmpty) ...[
-                  const Divider(height: 28),
-                  Text(
-                    'รายการขัดแย้งที่ต้องตัดสินใจ (${_conflictedPins.length})',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  ..._conflictedPins.map((pin) {
-                    final server = _conflicts[pin.id]?.serverRecord;
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''} (v${pin.version})',
-                              style: Theme.of(context).textTheme.titleSmall,
+                // 1. Connections & API Keys
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('การเชื่อมต่อ & API Key', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _urlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Google Apps Script Web App URL',
+                            hintText: 'https://script.google.com/macros/s/.../exec',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _apiKeyCtrl,
+                          obscureText: _obscureSyncKey,
+                          decoration: InputDecoration(
+                            labelText: 'SYNC_API_KEY',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscureSyncKey ? Icons.visibility_off : Icons.visibility, size: 18),
+                              onPressed: () => setState(() => _obscureSyncKey = !_obscureSyncKey),
                             ),
-                            Text('ในเครื่อง: ${pin.visitStatus} · ${pin.note}'),
-                            if (server != null)
-                              Text(
-                                'เซิร์ฟเวอร์ (v${server['version']}): ${server['visit_status']} · ${server['note'] ?? ''}',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                OutlinedButton(
-                                  onPressed: _syncing
-                                      ? null
-                                      : () => _resolvePin(pin, keepServer: true),
-                                  child: const Text('ใช้ข้อมูลเซิร์ฟเวอร์'),
-                                ),
-                                FilledButton(
-                                  onPressed: _syncing
-                                      ? null
-                                      : () => _resolvePin(pin, keepServer: false),
-                                  child: const Text('บังคับทับด้วยเครื่องนี้'),
-                                ),
-                              ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _longdoKeyCtrl,
+                          obscureText: _obscureLongdoKey,
+                          decoration: InputDecoration(
+                            labelText: 'Longdo Map API Key (ค้นหาออนไลน์)',
+                            hintText: 'วาง API Key จาก map.longdo.com',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscureLongdoKey ? Icons.visibility_off : Icons.visibility, size: 18),
+                              onPressed: () => setState(() => _obscureLongdoKey = !_obscureLongdoKey),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('เปิดซิงก์รูปภาพ (Opt-in)'),
+                          subtitle: const Text('ปิดไว้เป็นค่าเริ่มต้นเพื่อประหยัด RAM และเน็ต'),
+                          value: _enablePhotoSync,
+                          onChanged: (v) => setState(() => _enablePhotoSync = v),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _syncing ? null : _runSyncNow,
+                              icon: _syncing
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.sync, size: 18),
+                              label: const Text('ซิงก์ทันที'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _testingConnection ? null : _testConnections,
+                              icon: _testingConnection
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.wifi_tethering, size: 18),
+                              label: const Text('ทดสอบเชื่อมต่อ'),
+                            ),
+                            OutlinedButton(
+                              onPressed: _syncing ? null : () => _saveSettings(),
+                              child: const Text('บันทึก'),
+                            ),
+                            TextButton(
+                              onPressed: _syncing ? null : _resetDefaults,
+                              child: const Text('คืนค่าเริ่มต้น'),
                             ),
                           ],
                         ),
-                      ),
-                    );
-                  }),
-                ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // 2. Navigation & Field Work Preferences
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('การนำทางและงานภาคสนาม', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 10),
+                        Text('ระยะเรดาร์เตือนหมุด "รอเยี่ยม"', style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final entry in const [
+                              (0.0, 'ปิด'),
+                              (150.0, '150 ม.'),
+                              (300.0, '300 ม.'),
+                              (500.0, '500 ม.'),
+                            ])
+                              ChoiceChip(
+                                label: Text(entry.$2),
+                                visualDensity: VisualDensity.compact,
+                                selected: _proximityMeters == entry.$1,
+                                onSelected: (_) async {
+                                  await AppPreferences.setProximityAlertMeters(widget.db, entry.$1);
+                                  setState(() => _proximityMeters = entry.$1);
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text('ความเร็วเสียงนำทางภาษาไทย', style: Theme.of(context).textTheme.labelLarge),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => _voiceService.speakConfirmation('ทดสอบเสียงนำทางภาษาไทย แอป มายแมพ'),
+                              icon: const Icon(Icons.volume_up_outlined, size: 18),
+                              label: const Text('ทดสอบเสียง'),
+                            ),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final entry in const [
+                              (0.42, 'ช้า'),
+                              (0.52, 'ปกติ'),
+                              (0.62, 'เร็ว'),
+                            ])
+                              ChoiceChip(
+                                label: Text(entry.$2),
+                                visualDensity: VisualDensity.compact,
+                                selected: (_ttsRate - entry.$1).abs() < 0.02,
+                                onSelected: (_) async {
+                                  await AppPreferences.setTtsSpeechRate(widget.db, entry.$1);
+                                  setState(() => _ttsRate = entry.$1);
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // 3. Sync Queue & Conflicts
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('สถานะคิวซิงก์และ Conflict', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        Text('หมุดรอส่ง (PENDING): $_pendingCount รายการ'),
+                        Text('หมุดขัดแย้ง (CONFLICT): ${_conflictedPins.length} รายการ'),
+                        Text('ดึงข้อมูลล่าสุด: $_lastPull', style: Theme.of(context).textTheme.bodySmall),
+                        if (_conflictedPins.isNotEmpty) ...[
+                          const Divider(height: 20),
+                          ..._conflictedPins.map((pin) {
+                            final server = _conflicts[pin.id]?.serverRecord;
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.25),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''} (v${pin.version})',
+                                    style: Theme.of(context).textTheme.titleSmall,
+                                  ),
+                                  Text('ในเครื่อง: ${pin.visitStatus} · ${pin.note}'),
+                                  if (server != null)
+                                    Text(
+                                      'เซิร์ฟเวอร์ (v${server['version']}): ${server['visit_status']} · ${server['note'] ?? ''}',
+                                      style: Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      OutlinedButton(
+                                        onPressed: _syncing ? null : () => _resolvePin(pin, keepServer: true),
+                                        child: const Text('ใช้ข้อมูลเซิร์ฟเวอร์'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: _syncing ? null : () => _resolvePin(pin, keepServer: false),
+                                        child: const Text('บังคับทับด้วยเครื่องนี้'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // 4. Storage & Maintenance
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('พื้นที่จัดเก็บและสำรองข้อมูล', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 8),
+                        Text(
+                          'ฐานข้อมูลหมุด/พิกัด: ${_fmtBytes(_dbBytes)} · แพ็คแผนที่: ${_fmtBytes(_packsBytes)} · รูปหน้าบ้าน: ${_fmtBytes(_photosBytes)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: _backupDatabase,
+                              icon: const Icon(Icons.backup_outlined, size: 18),
+                              label: const Text('สำรองฐานข้อมูล (.sqlite)'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                await SearchHistoryService(widget.db).clear();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('ล้างประวัติการค้นหาทั้งหมดแล้ว')),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.history, size: 18),
+                              label: const Text('ล้างประวัติค้นหา'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _clearTempCache,
+                              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                              label: const Text('ล้างแคชชั่วคราว'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
     );

@@ -48,7 +48,7 @@ void main() {
     // Browse POI categories directly (empty query + category filter) sorted nearest -> farthest
     const refLat = 15.8167; // Amphoe Phon center
     const refLng = 102.5989;
-    for (final cat in ['justice', 'government', 'temple', 'school', 'fuel', 'hospital', 'market', 'cafe']) {
+    for (final cat in ['justice', 'government', 'temple', 'school', 'fuel', 'hospital', 'market', 'restaurant', 'cafe', 'lodging', 'auto', 'tourism']) {
       final hits = await db.searchLandmarks(
         '',
         category: cat,

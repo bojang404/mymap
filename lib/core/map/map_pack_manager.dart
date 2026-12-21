@@ -13,6 +13,24 @@ import '../db/app_database.dart';
 
 enum MapPackTier { core, addonProvince, addonRegion }
 
+class PoiPackSpec {
+  const PoiPackSpec({
+    required this.id,
+    required this.fileName,
+    required this.idPrefix,
+    required this.titleTh,
+    required this.descriptionTh,
+    required this.pointCountLabel,
+  });
+
+  final String id;
+  final String fileName;
+  final String idPrefix;
+  final String titleTh;
+  final String descriptionTh;
+  final String pointCountLabel;
+}
+
 class MapPackSpec {
   const MapPackSpec({
     required this.id,
@@ -135,6 +153,64 @@ class MapPackManager {
   static const String provinceRoadGraphFileName = 'kk_province_roads.json.gz';
   static const String isanRoadGraphFileName = 'th_northeast_roads.json.gz';
   static const String isanPoisPackFileName = 'th_northeast_pois.json.gz';
+  static const List<PoiPackSpec> poiPackCatalog = [
+    PoiPackSpec(
+      id: 'poi_th_all',
+      fileName: 'th_all_pois.json.gz',
+      idPrefix: 'reg_all_',
+      titleTh: 'จุดพิกัดทั้งประเทศไทย (131,537 จุด)',
+      descriptionTh: 'หมู่บ้าน วัด รร. ปั๊ม รพ. 7-11 ร้านอาหาร คาเฟ่ โรงแรม อู่ซ่อมรถ ท่องเที่ยว ครบ 77 จังหวัด (~2.8 MB)',
+      pointCountLabel: '131,537 จุด ทั่วไทย',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_northeast',
+      fileName: 'th_northeast_pois.json.gz',
+      idPrefix: 'reg_ne_',
+      titleTh: 'จุดพิกัดภาคอีสาน (27,905 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวด 20 จังหวัดภาคอีสาน (~0.6 MB)',
+      pointCountLabel: '27,905 จุด ภาคอีสาน',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_north',
+      fileName: 'th_north_pois.json.gz',
+      idPrefix: 'reg_n_',
+      titleTh: 'จุดพิกัดภาคเหนือ (36,287 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวดภาคเหนือ (~0.8 MB)',
+      pointCountLabel: '36,287 จุด ภาคเหนือ',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_central',
+      fileName: 'th_central_pois.json.gz',
+      idPrefix: 'reg_c_',
+      titleTh: 'จุดพิกัดภาคกลาง & กทม. (38,234 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวดภาคกลางและปริมณฑล (~0.8 MB)',
+      pointCountLabel: '38,234 จุด ภาคกลาง',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_east',
+      fileName: 'th_east_pois.json.gz',
+      idPrefix: 'reg_e_',
+      titleTh: 'จุดพิกัดภาคตะวันออก (13,378 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวดภาคตะวันออก (~0.3 MB)',
+      pointCountLabel: '13,378 จุด ภาคตะวันออก',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_west',
+      fileName: 'th_west_pois.json.gz',
+      idPrefix: 'reg_w_',
+      titleTh: 'จุดพิกัดภาคตะวันตก (17,921 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวดภาคตะวันตก (~0.4 MB)',
+      pointCountLabel: '17,921 จุด ภาคตะวันตก',
+    ),
+    PoiPackSpec(
+      id: 'poi_th_south',
+      fileName: 'th_south_pois.json.gz',
+      idPrefix: 'reg_s_',
+      titleTh: 'จุดพิกัดภาคใต้ (19,483 จุด)',
+      descriptionTh: 'หมู่บ้านและสถานที่สำคัญครบทุกหมวดภาคใต้ (~0.4 MB)',
+      pointCountLabel: '19,483 จุด ภาคใต้',
+    ),
+  ];
   static const String kkBoundariesPackFileName = 'kk_admin_boundaries.geojson.gz';
   static const String kkBoundariesPlainFileName = 'kk_admin_boundaries.geojson';
   static const String kk8SatellitePackFileName = 'kk_8districts_satellite.mbtiles';
@@ -359,14 +435,24 @@ class MapPackManager {
   Future<({bool installed, int sizeBytes})> getIsanPoisStatus() =>
       getAddonFileStatus(isanPoisPackFileName);
 
-  /// Downloads Northeast Thailand villages & POIs pack and imports into SQLite.
-  Future<int> downloadAndImportIsanPois({
+  Future<Map<String, ({bool installed, int sizeBytes})>> getAllPoiPackStatuses() async {
+    final result = <String, ({bool installed, int sizeBytes})>{};
+    for (final spec in poiPackCatalog) {
+      result[spec.id] = await getAddonFileStatus(spec.fileName);
+    }
+    return result;
+  }
+
+  /// Downloads any regional / All-Thailand POI pack (.json.gz) and imports it
+  /// into SQLite `place_landmarks` in 1,000-row chunks without touching user pins.
+  Future<int> downloadAndImportPoiPack(
+    PoiPackSpec spec, {
     required String baseUrl,
     void Function(int received, int total)? onProgress,
     CancelToken? cancelToken,
   }) async {
     final file = await downloadAddonFile(
-      isanPoisPackFileName,
+      spec.fileName,
       baseUrl: baseUrl,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -401,10 +487,32 @@ class MapPackManager {
     return companions.length;
   }
 
-  Future<void> deleteIsanPoisPack() async {
-    await deleteAddonFile(isanPoisPackFileName);
-    await _db.customStatement("DELETE FROM place_landmarks WHERE id LIKE 'isan_%'");
+  Future<void> deletePoiPack(PoiPackSpec spec) async {
+    await deleteAddonFile(spec.fileName);
+    await _db.customStatement(
+      'DELETE FROM place_landmarks WHERE id LIKE ?',
+      ['${spec.idPrefix}%'],
+    );
+    if (spec.id == 'poi_th_northeast') {
+      await _db.customStatement("DELETE FROM place_landmarks WHERE id LIKE 'isan_%'");
+    }
   }
+
+  /// Backward-compatible wrapper for Northeast Thailand POIs pack.
+  Future<int> downloadAndImportIsanPois({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAndImportPoiPack(
+        poiPackCatalog.firstWhere((e) => e.id == 'poi_th_northeast'),
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteIsanPoisPack() =>
+      deletePoiPack(poiPackCatalog.firstWhere((e) => e.id == 'poi_th_northeast'));
 
   Future<({bool installed, int sizeBytes})> getBoundariesPackStatus() =>
       getAddonFileStatus(kkBoundariesPlainFileName);

@@ -1,5 +1,16 @@
 import '../io/google_maps_io_service.dart';
 
+enum VoiceControlAction {
+  none,
+  stopNavigation,
+  muteVoice,
+  unmuteVoice,
+  darkMode,
+  normalMode,
+  satelliteMode,
+  pinHere,
+}
+
 /// Thai-aware query understanding for offline & hybrid map search:
 /// - Direct coordinate / Google Maps URL detection
 /// - Thai abbreviation & brand synonym expansion (e.g. รพ. -> โรงพยาบาล, 7-11 -> 7-Eleven)
@@ -81,6 +92,117 @@ class SmartSearchHelper {
       }
     }
     return null;
+  }
+
+  /// Detects hands-free in-app voice control commands such as
+  /// `"หยุดนำทาง"`, `"ปิดเสียง"`, `"โหมดกลางคืน"`, `"ปักหมุดตรงนี้"`.
+  static VoiceControlAction parseVoiceControlAction(String raw) {
+    final t = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    if (t.isEmpty) return VoiceControlAction.none;
+    if (t.contains('หยุดนำทาง') ||
+        t.contains('ยกเลิกนำทาง') ||
+        t.contains('ปิดนำทาง') ||
+        t.contains('เลิกนำทาง')) {
+      return VoiceControlAction.stopNavigation;
+    }
+    if (t.contains('ปิดเสียง') || t == 'เงียบ') {
+      return VoiceControlAction.muteVoice;
+    }
+    if (t.contains('เปิดเสียง')) {
+      return VoiceControlAction.unmuteVoice;
+    }
+    if (t.contains('โหมดกลางคืน') || t.contains('แผนที่กลางคืน')) {
+      return VoiceControlAction.darkMode;
+    }
+    if (t.contains('โหมดกลางวัน') || t.contains('โหมดปกติ') || t.contains('แผนที่ปกติ')) {
+      return VoiceControlAction.normalMode;
+    }
+    if (t.contains('โหมดดาวเทียม') || t.contains('ภาพดาวเทียม')) {
+      return VoiceControlAction.satelliteMode;
+    }
+    if (t.contains('ปักหมุดตรงนี้') || t.contains('ปักหมุดที่นี่') || t.contains('ปักหมุดปัจจุบัน')) {
+      return VoiceControlAction.pinHere;
+    }
+    return VoiceControlAction.none;
+  }
+
+  /// Parses a Thai voice utterance into a structured command:
+  /// - `"นำทางไป ปั๊มน้ำมัน ใกล้สุด"` -> `isNav: true, category: 'fuel', wantNearest: true`
+  /// - `"พาไป ร้านอาหาร ใกล้ฉัน"` -> `isNav: true, query: 'ร้านอาหาร', wantNearest: true`
+  /// - `"นำทางไป ศาลจังหวัดพล"` -> `isNav: true, query: 'ศาลจังหวัดพล'`
+  static ({bool isNav, String query, String? category, bool wantNearest}) parseVoiceCommand(
+    String raw,
+  ) {
+    var text = raw.trim();
+    if (text.isEmpty) {
+      return (isNav: false, query: '', category: null, wantNearest: false);
+    }
+
+    var isNav = false;
+    final navPrefix = RegExp(r'^(?:ช่วย)?(?:นำทางไปยัง|นำทางไป|พาไปที่|พาไปยัง|พาไป|ไปที่|ไปยัง|ไป)\s*');
+    final navMatch = navPrefix.firstMatch(text);
+    if (navMatch != null && navMatch.end < text.length) {
+      isNav = true;
+      text = text.substring(navMatch.end).trim();
+    }
+
+    var wantNearest = false;
+    final nearRegex = RegExp(r'(?:ที่ใกล้ที่สุด|ใกล้ที่สุด|ใกล้สุด|ใกล้ฉัน|แถวนี้)');
+    if (nearRegex.hasMatch(text)) {
+      wantNearest = true;
+      text = text.replaceAll(nearRegex, '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+
+    // Match pure category voice intents so nearest-POI SQLite query finds the exact closest one
+    const exactCategoryMap = <String, String>{
+      'ปั๊มน้ำมัน': 'fuel',
+      'ปั๊มนำมัน': 'fuel',
+      'ปั๊ม': 'fuel',
+      'สถานีบริการน้ำมัน': 'fuel',
+      'โรงพยาบาล': 'hospital',
+      'รพ': 'hospital',
+      'รพ.': 'hospital',
+      'คลินิก': 'hospital',
+      'วัด': 'temple',
+      'โรงเรียน': 'school',
+      'รร': 'school',
+      'รร.': 'school',
+      'คาเฟ่': 'cafe',
+      'ร้านกาแฟ': 'cafe',
+      'กาแฟ': 'cafe',
+      'ร้านอาหาร': 'restaurant',
+      'อาหาร': 'restaurant',
+      'ของกิน': 'restaurant',
+      'ฟาสต์ฟู้ด': 'restaurant',
+      'โรงแรม': 'lodging',
+      'ที่พัก': 'lodging',
+      'รีสอร์ท': 'lodging',
+      'อู่ซ่อมรถ': 'auto',
+      'ซ่อมรถ': 'auto',
+      'ศูนย์บริการ': 'auto',
+      'สถานีชาร์จ': 'auto',
+      'ชาร์จรถ': 'auto',
+      'ev': 'auto',
+      'ที่เที่ยว': 'tourism',
+      'ท่องเที่ยว': 'tourism',
+      'สวนสาธารณะ': 'tourism',
+      'ตลาด': 'market',
+      'ตลาดสด': 'market',
+      'ห้าง': 'market',
+      'ห้างสรรพสินค้า': 'market',
+      'ร้านสะดวกซื้อ': 'market',
+      'ศาล': 'justice',
+      'หน่วยงานยุติธรรม': 'justice',
+      'สถานที่ราชการ': 'government',
+      'ราชการ': 'government',
+    };
+
+    final matchedCat = exactCategoryMap[text.toLowerCase()];
+    if (matchedCat != null) {
+      return (isNav: isNav, query: '', category: matchedCat, wantNearest: wantNearest || isNav);
+    }
+
+    return (isNav: isNav, query: text, category: null, wantNearest: wantNearest);
   }
 
   /// Splits [raw] into search token groups, where each group is a list of

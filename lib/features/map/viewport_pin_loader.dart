@@ -147,7 +147,7 @@ class ViewportPinLoader {
       sourceId,
       unclusteredLabelLayerId,
       const SymbolLayerProperties(
-        textField: ['get', 'house_no'],
+        textField: ['get', 'label'],
         textFont: ['Noto Sans Regular'],
         textSize: 11,
         textOffset: [0, 1.3],
@@ -156,7 +156,7 @@ class ViewportPinLoader {
         textHaloWidth: 1.5,
         textOptional: true,
       ),
-      minzoom: 15.0,
+      minzoom: 14.5,
       filter: [
         '!',
         ['has', 'point_count'],
@@ -189,8 +189,16 @@ class ViewportPinLoader {
           '#311b92',
           'government',
           '#1565c0',
+          'restaurant',
+          '#d84315',
           'cafe',
           '#6d4c41',
+          'lodging',
+          '#5e35b1',
+          'auto',
+          '#455a64',
+          'tourism',
+          '#2e7d32',
           '#00838f',
         ],
         circleRadius: 6.0,
@@ -387,7 +395,7 @@ class ViewportPinLoader {
 
     final pinFeatures = await _controller.queryRenderedFeatures(
       screenPoint,
-      [unclusteredLayerId],
+      [unclusteredLayerId, unclusteredLabelLayerId],
       null,
     );
     if (pinFeatures.isNotEmpty) {
@@ -404,7 +412,7 @@ class ViewportPinLoader {
     if (_showPois) {
       final poiFeatures = await _controller.queryRenderedFeatures(
         screenPoint,
-        [poiCircleLayerId],
+        [poiCircleLayerId, poiLabelLayerId],
         null,
       );
       if (poiFeatures.isNotEmpty) {
@@ -461,6 +469,11 @@ class ViewportPinLoader {
               'properties': {
                 'id': p.id,
                 'house_no': p.houseNo,
+                'label': [
+                  p.houseNo,
+                  if (p.moo.trim().isNotEmpty) 'ม.${p.moo.trim()}',
+                  if (p.subdistrict.trim().isNotEmpty) 'ต.${p.subdistrict.trim()}',
+                ].join(' '),
                 'moo': p.moo,
                 'subdistrict': p.subdistrict,
                 'district': p.district,
