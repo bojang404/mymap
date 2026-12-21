@@ -1,17 +1,110 @@
-# osm_pinmap_offline
+<p align="center">
+  <img src="assets/icon/mymap_icon_1024.png" alt="MyMap Logo" width="120" style="border-radius: 24px;" />
+</p>
 
-A new Flutter project.
+<h1 align="center">MyMap (org.phnc.mymap)</h1>
 
-## Getting Started
+<p align="center">
+  <strong>แอปแผนที่ปักหมุดบ้านเลขที่และนำทางแบบออฟไลน์สำหรับ Android</strong><br/>
+  ออกแบบมาเพื่อการทำงานภาคสนามในพื้นที่อับสัญญาณ รองรับตั้งแต่เครื่อง RAM 2–4 GB จนถึงเครื่องสเปกสูง
+</p>
 
-This project is a starting point for a Flutter application.
+<p align="center">
+  <a href="https://github.com/bojang404/mymap/releases/latest">
+    <img src="https://img.shields.io/github/v/release/bojang404/mymap?label=ดาวน์โหลดรุ่นล่าสุด&color=00796B" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white" alt="Android" />
+  <img src="https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white" alt="Flutter" />
+</p>
 
-A few resources to get you started if this is your first Flutter project:
+---
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## ดาวน์โหลดและติดตั้ง (Android)
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+ดาวน์โหลดไฟล์ติดตั้ง APK ได้ที่หน้า **[Releases ล่าสุด](https://github.com/bojang404/mymap/releases/latest)**
+
+| ไฟล์ APK | เหมาะสำหรับ | ขนาดโดยประมาณ |
+|---|---|---|
+| **`MyMap-vX.X.X-arm64-v8a.apk`** *(แนะนำ)* | มือถือ Android รุ่นใหม่ทั่วไป (64-bit) | ~39 MB |
+| **`MyMap-vX.X.X-armeabi-v7a.apk`** | มือถือ Android รุ่นเก่า (32-bit) | ~34 MB |
+| **`MyMap-vX.X.X-x86_64.apk`** | Emulator / เครื่อง x86_64 | ~41 MB |
+
+> ทุกเวอร์ชันเซ็นด้วย Release Keystore (`org.phnc.mymap`) สามารถติดตั้งอัปเดตทับเวอร์ชันเดิมได้ทันทีโดยไม่เสียข้อมูลหมุดในเครื่อง
+
+---
+
+## ฟีเจอร์เด่นของ MyMap
+
+### 1. แผนที่ออฟไลน์และชั้นข้อมูล (Map & Layers)
+- **แผนที่เวกเตอร์ออฟไลน์ในตัว**: แพ็คหลัก 8 อำเภอ จ.ขอนแก่น (`พล, บ้านไผ่, แวงน้อย, แวงใหญ่, ชนบท, หนองสองห้อง, เปือยน้อย, โนนศิลา`) พร้อมฟอนต์ภาษาไทยออฟไลน์
+- **โหมดกลางคืน (Night / Dark Mode)**: ทำงานออฟไลน์ 100% ลดแสงแยงตาขณะขับรถกลางคืน
+- **แผนที่ดาวเทียมไฮบริด**: รองรับทั้งออนไลน์และแพ็คดาวเทียมออฟไลน์ 8 อำเภอหลัก
+- **หน้าต่างเลือกชั้นแผนที่แบบ Google Maps**: สลับโหมด **ปกติ / กลางคืน / ดาวเทียม** และเปิด-ปิดจุดสำคัญ (POI) ได้ในหน้าต่างเดียว
+
+### 2. ค้นหาอัจฉริยะและสั่งงานด้วยเสียง (Smart & Hands-free Voice)
+- **ฐานข้อมูลจุดพิกัดออฟไลน์ในตัว 15,987 จุด**: หมู่บ้านและครบ 199 ตำบล 26 อำเภอ จ.ขอนแก่น, หน่วยงานยุติธรรม/ศาลทั่วประเทศ (235 แห่ง), วัด, โรงเรียน, โรงพยาบาล, ปั๊มน้ำมัน, ห้าง/7-11/ตลาด, ร้านอาหาร, คาเฟ่, ที่พัก/โรงแรม, อู่ซ่อมรถ, และสถานที่ท่องเที่ยว
+- **เข้าใจคำย่อภาษาไทยอัตโนมัติ**: เช่น `รพ.`, `รร.`, `อบต.`, `สภ.`, `เซเว่น / 7-11`, `ม.4 / หมู่ 4` และวางพิกัด `lat, lng` หรือลิงก์ Google Maps ลงช่องค้นหาได้ทันที
+- **ค้นหาตามหมวดหมู่เรียงจากใกล้ที่สุดไปไกลที่สุด** พร้อมแสดงระยะทางและประวัติการค้นหา 100 รายการล่าสุด
+- **สั่งนำทางด้วยเสียงแบบแฮนด์ฟรี + เสียงพูดตอบรับภาษาไทย**:
+  - พูด `"นำทางไป ปั๊มน้ำมัน ใกล้สุด"`, `"พาไป ร้านอาหาร ใกล้ฉัน"`, `"นำทางไป ศาลจังหวัดพล"`
+  - สั่งงานระหว่างนำทาง: `"หยุดนำทาง"`, `"ปิดเสียง / เปิดเสียง"`, `"โหมดกลางคืน / โหมดปกติ"`, `"ปักหมุดตรงนี้"`
+- **ค้นหาออนไลน์เสริมด้วย Longdo Map API**: ค้นหาบ้านเลขที่ ซอย และสถานที่ใหม่ๆ ออนไลน์พร้อมปุ่มปักหมุดดึงที่อยู่ลงฟอร์มอัตโนมัติ (แก้ไข API Key ในหน้าตั้งค่าได้ตลอด)
+
+### 3. นำทางออฟไลน์และวางแผนเส้นทาง
+- **นำทางตามถนนจริงแบบออฟไลน์ 100% + เสียงพูดภาษาไทย**: ใช้เอนจิน A* ทำงานใน Isolate แยกไม่ค้างจอ พร้อมปุ่มสลับหมุนแผนที่ตามทิศขับรถ (Heading-Up) หรือล็อกทิศเหนือ
+- **เลือกนำทางได้ทั้ง 2 แบบ**: `นำทางในแอป MyMap` หรือส่งต่อไป `Google Maps`
+- **วางแผนวิ่งหลายหลัง (Multi-Stop)**: จัดลำดับเส้นทางใกล้สุดอัตโนมัติสูงสุด 10 จุด
+
+### 4. ปักหมุดภาคสนาม นำเข้า/ส่งออก และซิงก์ข้อมูลกลาง
+- **ปักหมุดไวและแม่นยำ**: เล็งเป้ากากบาทพร้อมเดา `หมู่บ้าน / หมู่ / ตำบล / อำเภอ` แบบเรียลไทม์, แยกช่อง `ซอย` และ `ถนน`, ปุ่มข้อความด่วน (`บ้านปิด`, `ฝากข้างบ้าน`, `ซอยแคบ`, `หมาดุ` ฯลฯ), เตือนหมุดซ้ำอัตโนมัติ (≤ 15 ม.), และปุ่ม **ย้ายตำแหน่งหมุด**
+- **ถ่ายรูปหน้าบ้าน & ดึงพิกัดจากภาพ (EXIF GPS)**: ถ่ายรูปบีบอัดอัตโนมัติ หรือเลือกรูปจากเครื่องเพื่อดึงพิกัด GPS ในภาพมาปักหมุดทันที
+- **แชร์จาก Google Maps / Street View**: แชร์หมุดหรือลิงก์ย่อ `maps.app.goo.gl` จาก Street View เข้าแอป MyMap เพื่อปักหมุดได้ทันที
+- **เรดาร์เตือนหมุด "รอเยี่ยม" ใกล้ตัว**: ปรับระยะแจ้งเตือนได้ (`ปิด / 150 ม. / 300 ม. / 500 ม.`)
+- **นำเข้าและส่งออกครบครัน**:
+  - นำเข้า **KMZ / KML / CSV** (รองรับชื่อไทยเช่น `100 หมู่ 1`, `103 ม.2` พร้อมเดา `ตำบล / อำเภอ` อัตโนมัติและหน้าต่างจัดการข้อมูลซ้ำ)
+  - ส่งออก **KML (แยกสีสถานะ + ExtendedData)**, **CSV (UTF-8 BOM เปิดใน Excel + ลิงก์ Google Maps)**, **GeoJSON (QGIS)** พร้อมตัวกรองตามสถานะ/อำเภอ/โซน
+  - คัดลอกรายงานสรุปยอดส่ง LINE ใน 1 แตะ
+- **ซิงก์สองทางกับ Google Sheets**: ผ่าน Google Apps Script แบบออฟไลน์-เฟิร์สต์ มีระบบจัดการ Conflict, ทดสอบการเชื่อมต่อ, และสำรองฐานข้อมูล (`.sqlite`)
+
+### 5. แพ็คเสริมดาวน์โหลดจากในแอป (Optional Add-on Packs)
+โหลดเพิ่มหรือลบออกได้ทุกเมื่อจากเมนู **จัดการแพ็คแผนที่ออฟไลน์** (โฮสต์ที่ [`bojang404/osm-pinmap-packs`](https://github.com/bojang404/osm-pinmap-packs/releases/tag/map-packs-v1)):
+- แผนที่ออฟไลน์ทั้ง จ.ขอนแก่น และครบทั้ง **6 ภาคของประเทศไทย**
+- แพ็คจุดพิกัดหมู่บ้าน & สถานที่สำคัญครบทั้ง **6 ภาค** และ **ทั้งประเทศไทย (131,537 จุด · 2.83 MB)**
+- กราฟถนนนำทางออฟไลน์ **ทั้ง จ.ขอนแก่น (26 อำเภอ)** และ **ภาคอีสาน (20 จังหวัด)**
+- เส้นแบ่งเขตการปกครอง จ.ขอนแก่น (26 อำเภอ / 199 ตำบล)
+- ภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก จ.ขอนแก่น (z10–z15)
+- โหมดเครื่องสเปกสูง (**High-RAM Mode**) สำหรับเครื่อง RAM 6 GB+
+
+---
+
+## สำหรับนักพัฒนา (Build from Source)
+
+### ข้อกำหนดเบื้องต้น
+- Flutter SDK `>= 3.24` (ทดสอบบน Flutter `3.50.3` / Dart `3.14`)
+- Java `21` และ Android SDK `36`
+
+### รัน Unit Tests
+```bash
+flutter test
+```
+
+### บิลด์ Release APK (`--split-per-abi`)
+ตั้งค่าคีย์เซ็นแอปใน `android/key.properties` (ไฟล์นี้ถูกกันไว้ใน `.gitignore`) แล้วรัน:
+
+```bash
+flutter build apk --release --split-per-abi \
+  --dart-define=SYNC_WEBAPP_URL=<YOUR_APPS_SCRIPT_WEBAPP_URL> \
+  --dart-define=SYNC_API_KEY=<YOUR_SYNC_API_KEY> \
+  --dart-define=MAP_PACKS_BASE_URL=https://github.com/bojang404/osm-pinmap-packs/releases/download/map-packs-v1 \
+  --dart-define=LONGDO_API_KEY=<YOUR_LONGDO_API_KEY>
+```
+
+---
+
+## นักพัฒนาและเครดิตข้อมูล (Credits & Attribution)
+
+- **พัฒนาโดย**: `@bojang` (`neo.bojang@gmail.com`)
+- **ข้อมูลแผนที่และกราฟถนน**: `© OpenStreetMap contributors`
+- **ข้อมูลหมู่บ้าน ขอบเขตการปกครอง และสถานที่สำคัญ**: `HDX / HOTOSM`
+- **ภาพถ่ายดาวเทียม**: `Esri World Imagery`
+- **ค้นหาที่อยู่และสถานที่ออนไลน์**: `Longdo Map API`
