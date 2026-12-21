@@ -842,9 +842,16 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _handleInNavVoiceCommand() async {
     final res = await _voiceSearch.listen(
-      prompt: 'พูดคำสั่ง เช่น หยุดนำทาง, ปิดเสียง, โหมดกลางคืน, ปักหมุดตรงนี้...',
+      prompt: 'พูดคำสั่ง เช่น นำทางไป ปั๊มน้ำมัน ใกล้สุด, โหมดกลางคืน, ปักหมุดตรงนี้...',
     );
-    if (!mounted || !res.hasText) return;
+    if (!mounted) return;
+    if (res.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.errorMessage!)),
+      );
+      return;
+    }
+    if (!res.hasText) return;
     final spoken = res.text!;
     final action = SmartSearchHelper.parseVoiceControlAction(spoken);
     switch (action) {
@@ -885,28 +892,192 @@ class _MapScreenState extends State<MapScreen> {
         await _addPinAtCoords(target);
         return;
       case VoiceControlAction.none:
-        // Allow changing destination mid-navigation by voice!
+        // Allow navigating to saved house pins, villages/tambons, or nearest POIs by voice!
         final cmd = SmartSearchHelper.parseVoiceCommand(spoken);
         final origin = _lastGpsPosition ?? await _getCurrentPosition();
         final refLat = origin?.latitude ?? _controller?.cameraPosition?.target.latitude ?? 15.8167;
         final refLng = origin?.longitude ?? _controller?.cameraPosition?.target.longitude ?? 102.5989;
+        final pins = (cmd.category == null && cmd.query.isNotEmpty)
+            ? await widget.db.searchPins(cmd.query, limit: 6)
+            : const <HousePin>[];
         final lms = await widget.db.searchLandmarks(
           cmd.query,
           category: cmd.category,
           nearLat: refLat,
           nearLng: refLng,
-          limit: 3,
+          limit: 8,
         );
         if (!mounted) return;
-        if (lms.isNotEmpty) {
-          final best = lms.first;
-          unawaited(_voiceSearch.speakConfirmation('กำลังเปลี่ยนเส้นทางไป ${best.name}'));
-          await _navigateDirectlyTo(toLat: best.lat, toLng: best.lng, label: best.name);
-        } else {
-          unawaited(_voiceSearch.speakConfirmation('ไม่พบสถานที่ดังกล่าว กรุณาลองใหม่อีกครั้ง'));
+
+        final candidates = <({
+          String title,
+          String subtitle,
+          double lat,
+          double lng,
+          double distKm,
+          bool isPin,
+        })>[];
+
+        if (cmd.category == null) {
+          for (final pin in pins) {
+            final label = [
+              'บ้านเลขที่ ${pin.houseNo}',
+              if (pin.moo.isNotEmpty) 'ม.${pin.moo}',
+              if (pin.subdistrict.isNotEmpty) 'ต.${pin.subdistrict}',
+            ].join(' ');
+            final sub = [
+              if (pin.district.isNotEmpty) 'อ.${pin.district}',
+              if (pin.note.isNotEmpty) pin.note,
+            ].join(' • ');
+            final distKm = Geolocator.distanceBetween(refLat, refLng, pin.lat, pin.lng) / 1000.0;
+            candidates.add((
+              title: label,
+              subtitle: sub.isEmpty ? 'หมุดบ้านที่บันทึกไว้' : sub,
+              lat: pin.lat,
+              lng: pin.lng,
+              distKm: distKm,
+              isPin: true,
+            ));
+          }
         }
+
+        for (final lm in lms) {
+          final distKm = Geolocator.distanceBetween(refLat, refLng, lm.lat, lm.lng) / 1000.0;
+          candidates.add((
+            title: lm.name,
+            subtitle: lm.placeType == 'moo_village' ? 'หมู่บ้าน / ตำบล' : lm.placeType,
+            lat: lm.lat,
+            lng: lm.lng,
+            distKm: distKm,
+            isPin: false,
+          ));
+        }
+
+        if (candidates.isEmpty) {
+          unawaited(_voiceSearch.speakConfirmation('ไม่พบสถานที่ดังกล่าว กรุณาลองใหม่อีกครั้ง'));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('ไม่พบสถานที่สำหรับคำสั่ง: "$spoken"')),
+          );
+          return;
+        }
+
+        // Sort pins first (by distance), then landmarks (by distance)
+        candidates.sort((a, b) {
+          if (a.isPin != b.isPin) return a.isPin ? -1 : 1;
+          return a.distKm.compareTo(b.distKm);
+        });
+
+        // Auto-navigate when there is a single match or user asked for nearest / category
+        if (candidates.length == 1 || cmd.wantNearest || cmd.category != null) {
+          final best = candidates.first;
+          final verb = _navController != null ? 'กำลังเปลี่ยนเส้นทางไป' : 'กำลังนำทางไป';
+          unawaited(_voiceSearch.speakConfirmation('$verb ${best.title}'));
+          await _navigateDirectlyTo(toLat: best.lat, toLng: best.lng, label: best.title);
+          return;
+        }
+
+        // Multiple ambiguous matches (e.g. "ต.ในเมือง" in different districts): let user pick!
+        unawaited(_voiceSearch.speakConfirmation('พบหลายสถานที่ที่ตรงกัน กรุณาเลือกปลายทาง'));
+        final picked = await _showVoiceDisambiguationSheet(
+          spoken: spoken,
+          candidates: candidates,
+        );
+        if (!mounted || picked == null) return;
+        final verb = _navController != null ? 'กำลังเปลี่ยนเส้นทางไป' : 'กำลังนำทางไป';
+        unawaited(_voiceSearch.speakConfirmation('$verb ${picked.title}'));
+        await _navigateDirectlyTo(toLat: picked.lat, toLng: picked.lng, label: picked.title);
         return;
     }
+  }
+
+  Future<({String title, String subtitle, double lat, double lng, double distKm, bool isPin})?>
+      _showVoiceDisambiguationSheet({
+    required String spoken,
+    required List<({String title, String subtitle, double lat, double lng, double distKm, bool isPin})>
+        candidates,
+  }) {
+    return showModalBottomSheet<
+        ({String title, String subtitle, double lat, double lng, double distKm, bool isPin})>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'พบหลายสถานที่ที่ตรงกัน — เลือกปลายทาง',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'คำสั่งเสียง: "$spoken" (เรียงจากใกล้ → ไกล)',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: candidates.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final c = candidates[i];
+                      final distLabel = c.distKm < 1.0
+                          ? '${(c.distKm * 1000).round()} ม.'
+                          : '${c.distKm.toStringAsFixed(1)} กม.';
+                      return ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: c.isPin ? Colors.teal.shade50 : Colors.blue.shade50,
+                          child: Icon(
+                            c.isPin ? Icons.home : Icons.place,
+                            color: c.isPin ? Colors.teal.shade700 : Colors.blue.shade700,
+                          ),
+                        ),
+                        title: Text(
+                          c.title,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        ),
+                        subtitle: Text(c.subtitle, style: const TextStyle(fontSize: 12)),
+                        trailing: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            distLabel,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ),
+                        onTap: () => Navigator.of(ctx).pop(c),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _clearActiveRoute() async {
@@ -1454,13 +1625,15 @@ class _MapScreenState extends State<MapScreen> {
                           ),
                           IconButton(
                             tooltip: 'สั่งงานด้วยเสียงระหว่างนำทาง',
+                            visualDensity: VisualDensity.compact,
                             onPressed: _handleInNavVoiceCommand,
-                            icon: const Icon(Icons.mic_none, color: Colors.white),
+                            icon: const Icon(Icons.mic, color: Colors.white),
                           ),
                           IconButton(
                             tooltip: _headingUpNav
                                 ? 'หมุนตามทิศขับรถ (แตะเพื่อล็อกทิศเหนือ)'
                                 : 'ล็อกทิศเหนือ (แตะเพื่อหมุนตามทิศขับรถ)',
+                            visualDensity: VisualDensity.compact,
                             onPressed: () {
                               setState(() => _headingUpNav = !_headingUpNav);
                               if (!_headingUpNav && _controller?.cameraPosition != null) {
@@ -1483,6 +1656,7 @@ class _MapScreenState extends State<MapScreen> {
                           ),
                           IconButton(
                             tooltip: nav.voiceEnabled ? 'ปิดเสียงนำทาง' : 'เปิดเสียงนำทาง',
+                            visualDensity: VisualDensity.compact,
                             onPressed: nav.toggleVoice,
                             icon: Icon(
                               nav.voiceEnabled ? Icons.volume_up : Icons.volume_off,
@@ -1529,10 +1703,14 @@ class _MapScreenState extends State<MapScreen> {
                             ),
                           ),
                           IconButton(
-                            tooltip: 'ค้นหาด้วยเสียง',
+                            tooltip: 'ค้นหาและสั่งนำทางด้วยเสียง',
                             visualDensity: VisualDensity.compact,
                             onPressed: widget.onVoiceSearch,
-                            icon: const Icon(Icons.mic_none, size: 21),
+                            icon: Icon(
+                              Icons.mic,
+                              size: 22,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
                           ),
                           IconButton(
                             tooltip: 'แพ็คแผนที่ออฟไลน์',
@@ -1979,6 +2157,15 @@ class _MapScreenState extends State<MapScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    FloatingActionButton.small(
+                      heroTag: 'voice_command_fab',
+                      tooltip: 'สั่งงาน / นำทางด้วยเสียง',
+                      onPressed: widget.onVoiceSearch ?? _handleInNavVoiceCommand,
+                      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                      child: const Icon(Icons.mic),
+                    ),
+                    const SizedBox(height: 10),
                     FloatingActionButton.small(
                       heroTag: 'my_location_fab',
                       tooltip: 'ตำแหน่งของฉัน (GPS)',

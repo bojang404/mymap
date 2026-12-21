@@ -205,12 +205,53 @@ class SmartSearchHelper {
     return (isNav: isNav, query: text, category: null, wantNearest: wantNearest);
   }
 
+  static const Map<String, String> _thaiSpokenNumbers = {
+    'หนึ่ง': '1',
+    'สอง': '2',
+    'สาม': '3',
+    'สี่': '4',
+    'ห้า': '5',
+    'หก': '6',
+    'เจ็ด': '7',
+    'แปด': '8',
+    'เก้า': '9',
+    'สิบ': '10',
+  };
+
+  static const Set<String> _standaloneAdminFillers = {
+    'ตำบล',
+    'ต.',
+    'อำเภอ',
+    'อ.',
+    'จังหวัด',
+    'จ.',
+    'หมู่',
+    'หมู่ที่',
+    'ซอย',
+    'ซ.',
+    'ถนน',
+    'ถ.',
+  };
+
   /// Splits [raw] into search token groups, where each group is a list of
   /// alternative Thai/English forms (OR within a group, AND across groups).
   static List<List<String>> expandTokenGroups(String raw) {
-    final normalized = raw
-        .trim()
-        .replaceAll(RegExp(r'บ้านเลขที่\s*'), '')
+    var normalized = raw.trim().replaceAll(RegExp(r'บ้านเลขที่\s*'), '');
+
+    // Collapse spaced Thai admin prefixes produced by speech-to-text,
+    // e.g. "ตำบล โสกนกเต็น" -> "ตำบลโสกนกเต็น", "อำเภอ พล" -> "อำเภอพล".
+    normalized = normalized.replaceAllMapped(
+      RegExp(r'(ตำบล|ต\.|อำเภอ|อ\.|จังหวัด|จ\.|ซอย|ซ\.|ถนน|ถ\.)\s+(\S+)'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+
+    // Convert spoken Thai numerals after หมู่/หมู่ที่, e.g. "หมู่สอง" -> "ม.2".
+    normalized = normalized.replaceAllMapped(
+      RegExp(r'(?:หมู่ที่|หมู่)\s*(สิบ|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)(?=\s|$)'),
+      (m) => 'ม.${_thaiSpokenNumbers[m.group(1)] ?? m.group(1)}',
+    );
+
+    normalized = normalized
         .replaceAllMapped(RegExp(r'หมู่ที่\s*(\d+)'), (m) => 'ม.${m.group(1)}')
         .replaceAllMapped(RegExp(r'หมู่\s*(\d+)'), (m) => 'ม.${m.group(1)}');
 
@@ -222,6 +263,7 @@ class SmartSearchHelper {
 
     final groups = <List<String>>[];
     for (final token in tokens) {
+      if (_standaloneAdminFillers.contains(token)) continue;
       final low = token.toLowerCase();
       final alts = <String>{token};
 
