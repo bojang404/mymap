@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 
@@ -15,9 +16,42 @@ class PlaceLandmarkSeeder {
   static const String poisAssetPath = 'assets/map_packs/khonkaen_pois.json';
   static const String justiceAssetPath = 'assets/map_packs/th_justice_agencies.json';
   static const String _metaSeedVersion = 'landmarks_seed_version';
+  static const String metaCoreOtaUpdatedAt = 'landmarks_ota_updated_at';
   static const String currentSeedVersion = 'v13_kk_dopa_and_longdo_verified_pois';
+  static const String coreOtaBaseUrl =
+      'https://raw.githubusercontent.com/bojang404/mymap/main/assets/map_packs';
 
   final AppDatabase _db;
+
+  /// Downloads the 3 latest core landmark JSON files directly from GitHub (`main`)
+  /// and atomically updates `place_landmarks` without requiring an APK rebuild.
+  Future<int> updateCoreFromGitHub({Dio? dio}) async {
+    final client = dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 45),
+          ),
+        );
+    final opts = Options(responseType: ResponseType.plain);
+    final placesResp = await client.get<String>('$coreOtaBaseUrl/khonkaen_places.json', options: opts);
+    final poisResp = await client.get<String>('$coreOtaBaseUrl/khonkaen_pois.json', options: opts);
+    final justiceResp =
+        await client.get<String>('$coreOtaBaseUrl/th_justice_agencies.json', options: opts);
+
+    final placesEntries = _parseEntries(placesResp.data ?? '');
+    final poisEntries = _parseEntries(poisResp.data ?? '');
+    final justiceEntries = _parseEntries(justiceResp.data ?? '');
+    if (placesEntries.isEmpty || poisEntries.isEmpty) {
+      throw const FormatException('ข้อมูลพิกัดหลักจาก GitHub ไม่สมบูรณ์');
+    }
+
+    await _db.customStatement("DELETE FROM place_landmarks WHERE place_type = 'moo_village'");
+    await _db.seedLandmarksBatch([...placesEntries, ...poisEntries, ...justiceEntries]);
+    await _db.setSyncMeta(_metaSeedVersion, currentSeedVersion);
+    await _db.setSyncMeta(metaCoreOtaUpdatedAt, DateTime.now().toUtc().toIso8601String());
+    return placesEntries.length + poisEntries.length + justiceEntries.length;
+  }
 
   Future<int> seedIfEmpty({
     String? rawPlacesJsonOverride,

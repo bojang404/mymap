@@ -33,6 +33,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   bool _offlineSatInstalled = false;
   int _offlineSatBytes = 0;
   bool _loading = true;
+  bool _updatingCorePois = false;
+  String? _coreOtaUpdatedAt;
   bool _changed = false;
 
   String? _downloadingPackId;
@@ -63,6 +65,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final poiStatuses = await widget.manager.getAllPoiPackStatuses();
       final boundariesStatus = await widget.manager.getBoundariesPackStatus();
       final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
+      final otaAt = await widget.manager.getCoreLandmarksOtaUpdatedAt();
       Map<String, RemotePackMeta> remote = _remoteManifest;
       if (fetchManifest && url.isNotEmpty) {
         try {
@@ -85,6 +88,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _boundariesBytes = boundariesStatus.sizeBytes;
           _offlineSatInstalled = offlineSatStatus.installed;
           _offlineSatBytes = offlineSatStatus.sizeBytes;
+          _coreOtaUpdatedAt = otaAt;
           _remoteManifest = remote;
         });
       }
@@ -481,6 +485,93 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   ),
                   const SizedBox(height: 8),
                   _sectionHeader(context, 'แพ็คจุดพิกัดหมู่บ้าน & สถานที่สำคัญ (รายภาค / ทั้งประเทศ)'),
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    color: Colors.teal.shade50,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.cloud_sync_outlined, color: Colors.teal.shade800),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'อัปเดตฐานข้อมูลพิกัดหลักล่าสุด (ออนไลน์)',
+                                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.teal.shade900,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'ดึงพิกัดหมู่บ้าน 8 อำเภอ (กรมการปกครอง), สถานที่สำคัญขอนแก่น และหน่วยงานยุติธรรมทั่วประเทศล่าสุดจาก GitHub (~2 MB) โดยไม่ต้องรอออก APK ใหม่',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          if (_coreOtaUpdatedAt != null && _coreOtaUpdatedAt!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'อัปเดตออนไลน์ล่าสุด: ${_coreOtaUpdatedAt!.substring(0, 10)}',
+                              style: TextStyle(fontSize: 11.5, color: Colors.teal.shade800),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          FilledButton.icon(
+                            onPressed: _updatingCorePois || _downloadingPackId != null
+                                ? null
+                                : () async {
+                                    setState(() => _updatingCorePois = true);
+                                    try {
+                                      final count =
+                                          await widget.manager.updateCoreLandmarksOnline();
+                                      _changed = true;
+                                      final otaAt = await widget.manager
+                                          .getCoreLandmarksOtaUpdatedAt();
+                                      if (!context.mounted) return;
+                                      setState(() => _coreOtaUpdatedAt = otaAt);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'อัปเดตฐานข้อมูลพิกัดหลักล่าสุดสำเร็จ ($count จุด)',
+                                          ),
+                                        ),
+                                      );
+                                    } catch (e) {
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('อัปเดตพิกัดหลักไม่สำเร็จ: $e'),
+                                        ),
+                                      );
+                                    } finally {
+                                      if (mounted) setState(() => _updatingCorePois = false);
+                                    }
+                                  },
+                            icon: _updatingCorePois
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.download_for_offline_outlined, size: 18),
+                            label: Text(
+                              _updatingCorePois
+                                  ? 'กำลังอัปเดตพิกัดหลัก...'
+                                  : 'อัปเดตพิกัดหลักทันที',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   ...MapPackManager.poiPackCatalog.map((spec) {
                     final st = _poiPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
                     return _buildAddonCard(

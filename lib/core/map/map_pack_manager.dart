@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config/low_ram_config.dart';
 import '../db/app_database.dart';
+import 'place_landmark_seeder.dart';
 
 enum MapPackTier { core, addonProvince, addonRegion }
 
@@ -220,6 +221,14 @@ class MapPackManager {
   final Directory? _baseDirOverride;
   final Dio _dio;
   List<MapPackSpec>? _catalogCache;
+
+  Future<int> updateCoreLandmarksOnline() {
+    return PlaceLandmarkSeeder(_db).updateCoreFromGitHub(dio: _dio);
+  }
+
+  Future<String?> getCoreLandmarksOtaUpdatedAt() {
+    return _db.getSyncMeta(PlaceLandmarkSeeder.metaCoreOtaUpdatedAt);
+  }
 
   Future<Directory> getPacksDirectory() async {
     final base = _baseDirOverride ?? await getApplicationDocumentsDirectory();
