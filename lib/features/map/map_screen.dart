@@ -62,6 +62,7 @@ class MapScreen extends StatefulWidget {
     this.onVoiceSearch,
     this.onSyncTap,
     this.syncing = false,
+    this.isOffline = false,
     this.focusRequest,
   });
 
@@ -74,6 +75,7 @@ class MapScreen extends StatefulWidget {
   final VoidCallback? onVoiceSearch;
   final VoidCallback? onSyncTap;
   final bool syncing;
+  final bool isOffline;
   final ValueListenable<MapFocusRequest?>? focusRequest;
 
   @override
@@ -145,6 +147,13 @@ class _MapScreenState extends State<MapScreen> {
     } else if (oldWidget.landmarksVersion != widget.landmarksVersion) {
       unawaited(_loader?.refreshNow());
     }
+    if (oldWidget.isOffline != widget.isOffline && _satelliteMode) {
+      _savedCamera = _controller?.cameraPosition ?? _savedCamera;
+      _loader?.dispose();
+      _loader = null;
+      _controller = null;
+      unawaited(_loadActiveStyle());
+    }
   }
 
   @override
@@ -189,6 +198,7 @@ class _MapScreenState extends State<MapScreen> {
     final style = await widget.packManager.prepareActiveStyle(
       satelliteMode: _satelliteMode,
       darkMode: _darkMode,
+      satelliteOnline: !widget.isOffline,
     );
     if (!mounted) return;
     setState(() => _activeStyle = style);
@@ -1946,7 +1956,11 @@ class _MapScreenState extends State<MapScreen> {
     return Stack(
       children: [
         MapLibreMap(
-          key: ValueKey('${activeStyle.pack.id}_${widget.packVersion}_sat${_satelliteMode}_dark$_darkMode'),
+          key: ValueKey(
+            '${activeStyle.pack.id}_${widget.packVersion}_sat${_satelliteMode}'
+            '${_satelliteMode ? (widget.isOffline ? '_offline' : '_online') : ''}'
+            '_dark$_darkMode',
+          ),
           styleString: activeStyle.stylePath,
           initialCameraPosition: CameraPosition(
             target: LatLng(initLat, initLng),

@@ -105,6 +105,47 @@ void main() {
     expect((bgLayer['paint'] as Map)['background-color'], '#141923');
   });
 
+  test('satellite style uses Esri z19 online with offline fallback, and MBTiles when offline', () async {
+    final packsDir = await manager.getPacksDirectory();
+    await File(p.join(packsDir.path, 'kk_8districts.mbtiles')).writeAsBytes([1, 2, 3, 4]);
+    await File(p.join(packsDir.path, MapPackManager.kk8SatellitePackFileName))
+        .writeAsBytes(List<int>.filled(12000, 7));
+    await manager.activatePack('kk_8districts');
+
+    final online = await manager.prepareActiveStyle(
+      satelliteMode: true,
+      satelliteOnline: true,
+      rawCatalogOverride: catalogJson,
+      rawStyleTemplateOverride: styleTemplateJson,
+    );
+    final onlineJson = jsonDecode(await File(online.stylePath).readAsString()) as Map<String, dynamic>;
+    final onlineSources = onlineJson['sources'] as Map<String, dynamic>;
+    final esri = onlineSources['esri_satellite'] as Map<String, dynamic>;
+    expect(esri['maxzoom'], MapPackManager.esriSatelliteMaxZoom);
+    expect(esri['maxzoom'], 19);
+    expect(esri['tiles'], [MapPackManager.esriSatelliteTileUrl]);
+    expect((onlineSources['satellite_offline_fallback'] as Map)['url'], startsWith('mbtiles://'));
+    final onlineLayerIds = (onlineJson['layers'] as List)
+        .cast<Map<String, dynamic>>()
+        .map((l) => l['id'])
+        .toList();
+    expect(onlineLayerIds.indexOf('satellite-imagery-offline-fallback'),
+        lessThan(onlineLayerIds.indexOf('satellite-imagery')));
+
+    final offline = await manager.prepareActiveStyle(
+      satelliteMode: true,
+      satelliteOnline: false,
+      rawCatalogOverride: catalogJson,
+      rawStyleTemplateOverride: styleTemplateJson,
+    );
+    final offlineJson = jsonDecode(await File(offline.stylePath).readAsString()) as Map<String, dynamic>;
+    final offlineSources = offlineJson['sources'] as Map<String, dynamic>;
+    final esriOffline = offlineSources['esri_satellite'] as Map<String, dynamic>;
+    expect(esriOffline['url'], startsWith('mbtiles://'));
+    expect(esriOffline.containsKey('tiles'), isFalse);
+    expect(offlineSources.containsKey('satellite_offline_fallback'), isFalse);
+  });
+
   test('downloadPack streams to disk, verifies SHA-256, and cleans up on mismatch', () async {
     final payload = Uint8List.fromList(utf8.encode('fake-mbtiles-binary-content'));
     final validHash = sha256.convert(payload).toString();

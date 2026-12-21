@@ -670,12 +670,30 @@ class MapPackManager {
     }
   }
 
+  static const String esriSatelliteTileUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  static const int esriSatelliteMaxZoom = 19;
+
+  static Map<String, dynamic> _onlineSatelliteSource() => {
+        'type': 'raster',
+        'tiles': [esriSatelliteTileUrl],
+        'tileSize': 256,
+        'maxzoom': esriSatelliteMaxZoom,
+        'attribution': 'Tiles © Esri',
+      };
+
   /// Resolves the currently active map pack and writes a device-local MapLibre
   /// style JSON pointing to its `.mbtiles` file (plus optional Esri Satellite
   /// raster imagery underneath offline roads & Thai labels when [satelliteMode] is true).
+  ///
+  /// When [satelliteOnline] is true the style prefers online Esri imagery
+  /// (up to [esriSatelliteMaxZoom]) and, if an offline satellite pack exists,
+  /// keeps it underneath as a fallback. When offline, the offline MBTiles pack
+  /// (z10–z15) is used directly instead of failing on network tiles.
   Future<ActiveMapStyle> prepareActiveStyle({
     bool satelliteMode = false,
     bool darkMode = false,
+    bool satelliteOnline = true,
     String? rawCatalogOverride,
     String? rawStyleTemplateOverride,
   }) async {
@@ -707,33 +725,48 @@ class MapPackManager {
       if (satelliteMode) {
         final offlineSatFile = File(p.join(dir.path, kk8SatellitePackFileName));
         final hasOfflineSat = await offlineSatFile.exists() && await offlineSatFile.length() > 10000;
-        sources['esri_satellite'] = hasOfflineSat
-            ? {
-                'type': 'raster',
-                'url': 'mbtiles://${offlineSatFile.path}',
-                'tileSize': 256,
-              }
-            : {
-                'type': 'raster',
-                'tiles': [
-                  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-                ],
-                'tileSize': 256,
-                'maxzoom': 18,
-                'attribution': 'Tiles © Esri',
-              };
+        final offlineSource = {
+          'type': 'raster',
+          'url': 'mbtiles://${offlineSatFile.path}',
+          'tileSize': 256,
+        };
+        final useOfflineOnly = hasOfflineSat && !satelliteOnline;
+        if (useOfflineOnly) {
+          sources['esri_satellite'] = offlineSource;
+        } else {
+          sources['esri_satellite'] = _onlineSatelliteSource();
+          if (hasOfflineSat) {
+            sources['satellite_offline_fallback'] = offlineSource;
+          }
+        }
         final layers = ((styleJson['layers'] as List?) ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((l) => l['id'] != 'water') // let real satellite water show through
             .toList();
-        // Insert satellite raster layer right after background
+        // Insert satellite raster layer(s) right after background
         final insertIdx = layers.isNotEmpty && layers.first['id'] == 'background' ? 1 : 0;
-        layers.insert(insertIdx, {
-          'id': 'satellite-imagery',
-          'type': 'raster',
-          'source': 'esri_satellite',
-          'paint': {'raster-opacity': 1.0},
-        });
+        if (hasOfflineSat && !useOfflineOnly) {
+          // Offline low-zoom imagery stays underneath; online high-zoom tiles draw on top.
+          layers.insert(insertIdx, {
+            'id': 'satellite-imagery-offline-fallback',
+            'type': 'raster',
+            'source': 'satellite_offline_fallback',
+            'paint': {'raster-opacity': 1.0},
+          });
+          layers.insert(insertIdx + 1, {
+            'id': 'satellite-imagery',
+            'type': 'raster',
+            'source': 'esri_satellite',
+            'paint': {'raster-opacity': 1.0},
+          });
+        } else {
+          layers.insert(insertIdx, {
+            'id': 'satellite-imagery',
+            'type': 'raster',
+            'source': 'esri_satellite',
+            'paint': {'raster-opacity': 1.0},
+          });
+        }
         styleJson['layers'] = layers;
       }
 
@@ -794,14 +827,7 @@ class MapPackManager {
       }
     } else if (satelliteMode) {
       styleJson['sources'] = {
-        'esri_satellite': {
-          'type': 'raster',
-          'tiles': [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          ],
-          'tileSize': 256,
-          'maxzoom': 18,
-        },
+        'esri_satellite': _onlineSatelliteSource(),
       };
       styleJson.remove('glyphs');
       styleJson['layers'] = [

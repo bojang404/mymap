@@ -759,6 +759,7 @@ class _HomeShellState extends State<HomeShell> {
             onVoiceSearch: () => _openQuickPlaceSearch(autoStartVoice: true),
             onSyncTap: _runQuickSync,
             syncing: _syncing,
+            isOffline: _isOffline,
             focusRequest: _mapFocusRequest,
           ),
         1 => _buildListTab(),

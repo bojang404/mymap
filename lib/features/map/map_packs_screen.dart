@@ -463,7 +463,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   _buildAddonCard(
                     packId: '__kk_8districts_sat__',
                     title: 'ภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก จ.ขอนแก่น',
-                    description: 'ดูภาพดาวเทียมหลังคาบ้านและซอยลึกได้แม้ไม่มีเน็ต (z10–z15 เหมาะสำหรับเครื่องพื้นที่เยอะ)',
+                    description: 'ภาพออฟไลน์ z10–z15 สำหรับดูยามไม่มีเน็ต · เมื่อมีอินเทอร์เน็ตแอปจะใช้ภาพดาวเทียมออนไลน์ซูมสูงสุด z19 ให้อัตโนมัติ',
                     installed: _offlineSatInstalled,
                     sizeBytes: _offlineSatBytes,
                     installedSuffix: 'เปิดโหมดดาวเทียมบนแผนที่เพื่อดูภาพออฟไลน์ได้ทันที',

@@ -11,8 +11,9 @@ class LowRamConfig {
   static const bool enablePhotoSyncByDefault = false;
   static const int maxPhotosPerPin = 1;
 
-  // Static compile-time defaults (2-4 GB RAM budgets)
-  static const double maxMapZoom = enabled ? 17.5 : 19.0;
+  // Static compile-time defaults: allow native roof-level satellite zoom (z19)
+  // without increasing tile count or pin budgets on low-RAM devices.
+  static const double maxMapZoom = 19.0;
   static const int maxViewportPins = enabled ? 400 : 1500;
   static const Duration cameraDebounce = Duration(milliseconds: enabled ? 250 : 180);
 
