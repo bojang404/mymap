@@ -45,9 +45,15 @@ void main() {
     ),
   ];
 
-  test('filterPins filters by status, district, and zone', () {
+  test('filterPins filters by status, district, subdistrict, and zone', () {
     expect(PinExportService.filterPins(samplePins, visitStatus: 'VISITED').length, 1);
     expect(PinExportService.filterPins(samplePins, district: 'บ้านไผ่').single.id, 'p2');
+    expect(PinExportService.filterPins(samplePins, subdistrict: 'เมืองพล').single.id, 'p1');
+    expect(PinExportService.filterPins(samplePins, subdistrict: 'บ้านไผ่').single.id, 'p2');
+    expect(
+      PinExportService.filterPins(samplePins, district: 'พล', subdistrict: 'บ้านไผ่'),
+      isEmpty,
+    );
     expect(PinExportService.filterPins(samplePins, zoneCode: 'Z01').single.id, 'p1');
   });
 

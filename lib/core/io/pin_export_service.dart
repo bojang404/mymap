@@ -20,6 +20,7 @@ class PinExportService {
     List<HousePin> pins, {
     String? visitStatus,
     String? district,
+    String? subdistrict,
     String? zoneCode,
   }) {
     return pins.where((pin) {
@@ -27,6 +28,11 @@ class PinExportService {
         return false;
       }
       if (district != null && district.isNotEmpty && pin.district.trim() != district.trim()) {
+        return false;
+      }
+      if (subdistrict != null &&
+          subdistrict.isNotEmpty &&
+          pin.subdistrict.trim() != subdistrict.trim()) {
         return false;
       }
       if (zoneCode != null && zoneCode.isNotEmpty && (pin.zoneCode ?? '') != zoneCode) {

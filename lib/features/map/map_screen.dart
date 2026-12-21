@@ -1548,7 +1548,9 @@ class _MapScreenState extends State<MapScreen> {
                     if (availableSubdistricts.isNotEmpty) ...[
                       const SizedBox(height: 14),
                       Text(
-                        _selectedDistrict != null ? 'ตำบล (อ.$_selectedDistrict)' : 'ตำบล',
+                        _selectedDistrict != null
+                            ? 'ตำบล/เทศบาล (อ.$_selectedDistrict)'
+                            : 'ตำบล/เทศบาล',
                         style: Theme.of(ctx).textTheme.labelLarge,
                       ),
                       const SizedBox(height: 6),
@@ -1557,7 +1559,7 @@ class _MapScreenState extends State<MapScreen> {
                         runSpacing: 6,
                         children: [
                           ChoiceChip(
-                            label: const Text('ทุกตำบล'),
+                            label: const Text('ทุกตำบล/เทศบาล'),
                             visualDensity: VisualDensity.compact,
                             selected: _selectedSubdistrict == null,
                             onSelected: (_) async {
@@ -1679,6 +1681,8 @@ class _MapScreenState extends State<MapScreen> {
     final parts = <String>[
       if (guess.villageName.isNotEmpty) guess.villageName,
       if (guess.moo.isNotEmpty) 'ม.${guess.moo}',
+      if (guess.soi.isNotEmpty) guess.soi,
+      if (guess.road.isNotEmpty) guess.road,
       if (guess.subdistrict.isNotEmpty) 'ต.${guess.subdistrict}',
       if (guess.district.isNotEmpty) 'อ.${guess.district}',
     ];

@@ -38,6 +38,16 @@ void main() {
       expect(result.pins[1].district, 'บ้านไผ่');
     });
 
+    test('parseCsvString combines separate soi and road columns', () {
+      const csv = 'id,house_no,moo,soi,road,subdistrict,district,lat,lng\n'
+          'p1,12/3,4,5,มิตรภาพ,เมืองพล,พล,15.816500,102.601200\n'
+          'p2,99,1,ประชาคมร่วมใจ 1,,เมืองพล,พล,15.817500,102.602200\n';
+      final result = importService.parseCsvString(csv);
+      expect(result.pins.length, 2);
+      expect(result.pins[0].roadOrSoi, 'ซอย 5 ถนน มิตรภาพ');
+      expect(result.pins[1].roadOrSoi, 'ซอย ประชาคมร่วมใจ 1');
+    });
+
     test('parseKmlString extracts Thai house number, moo, ExtendedData, and skips bad placemarks', () {
       const kml = '''<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
@@ -188,6 +198,8 @@ void main() {
           id: 'v1',
           name: 'บ้านหนองผือ ม.1 ต.บ้านไผ่ อ.บ้านไผ่',
           placeType: const Value('moo_village'),
+          soi: const Value('ซอย 5'),
+          road: const Value('ถนนมิตรภาพ'),
           lat: 16.1003,
           lng: 102.7160,
         ),
@@ -215,10 +227,12 @@ void main() {
       expect(enriched[0].moo, '1');
       expect(enriched[0].subdistrict, 'บ้านไผ่');
       expect(enriched[0].district, 'บ้านไผ่');
+      expect(enriched[0].roadOrSoi, 'ซอย 5 ถนน มิตรภาพ');
       expect(enriched[1].houseNo, '103');
       expect(enriched[1].moo, '2');
       expect(enriched[1].subdistrict, 'บ้านไผ่');
       expect(enriched[1].district, 'บ้านไผ่');
+      expect(enriched[1].roadOrSoi, 'ซอย 5 ถนน มิตรภาพ');
     });
   });
 }

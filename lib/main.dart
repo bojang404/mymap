@@ -269,6 +269,7 @@ class _HomeShellState extends State<HomeShell> {
     var format = initialFormat;
     String? visitStatus;
     String? district;
+    String? subdistrict;
     String? zone;
 
     await showModalBottomSheet<void>(
@@ -276,10 +277,19 @@ class _HomeShellState extends State<HomeShell> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final availableSubdistricts = allPins
+              .where((p) =>
+                  district == null || district!.isEmpty || p.district.trim() == district)
+              .map((p) => p.subdistrict.trim())
+              .where((s) => s.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort();
           final filtered = PinExportService.filterPins(
             allPins,
             visitStatus: visitStatus,
             district: district,
+            subdistrict: subdistrict,
             zoneCode: zone,
           );
           return SafeArea(
@@ -352,7 +362,37 @@ class _HomeShellState extends State<HomeShell> {
                         const DropdownMenuItem(value: null, child: Text('ทุกอำเภอ')),
                         ...districts.map((d) => DropdownMenuItem(value: d, child: Text('อ.$d'))),
                       ],
-                      onChanged: (v) => setSheetState(() => district = v),
+                      onChanged: (v) => setSheetState(() {
+                        district = v;
+                        if (subdistrict != null) {
+                          final stillAvailable = v == null
+                              ? allPins.any((p) => p.subdistrict.trim() == subdistrict)
+                              : allPins.any((p) =>
+                                  p.district.trim() == v && p.subdistrict.trim() == subdistrict);
+                          if (!stillAvailable) subdistrict = null;
+                        }
+                      }),
+                    ),
+                  ],
+                  if (availableSubdistricts.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String?>(
+                      key: ValueKey('export-subdistrict-${district ?? 'all'}'),
+                      initialValue: availableSubdistricts.contains(subdistrict) ? subdistrict : null,
+                      decoration: InputDecoration(
+                        labelText: district != null
+                            ? 'กรองตามตำบล/เทศบาล (อ.$district)'
+                            : 'กรองตามตำบล/เทศบาล',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('ทุกตำบล/เทศบาล')),
+                        ...availableSubdistricts.map(
+                          (s) => DropdownMenuItem(value: s, child: Text('ต.$s')),
+                        ),
+                      ],
+                      onChanged: (v) => setSheetState(() => subdistrict = v),
                     ),
                   ],
                   if (zones.isNotEmpty) ...[

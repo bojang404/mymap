@@ -1179,6 +1179,20 @@ class $PlaceLandmarksTable extends PlaceLandmarks
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant('village'));
+  static const VerificationMeta _soiMeta = const VerificationMeta('soi');
+  @override
+  late final GeneratedColumn<String> soi = GeneratedColumn<String>(
+      'soi', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _roadMeta = const VerificationMeta('road');
+  @override
+  late final GeneratedColumn<String> road = GeneratedColumn<String>(
+      'road', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   static const VerificationMeta _latMeta = const VerificationMeta('lat');
   @override
   late final GeneratedColumn<double> lat = GeneratedColumn<double>(
@@ -1190,7 +1204,8 @@ class $PlaceLandmarksTable extends PlaceLandmarks
       'lng', aliasedName, false,
       type: DriftSqlType.double, requiredDuringInsert: true);
   @override
-  List<GeneratedColumn> get $columns => [id, name, nameEn, placeType, lat, lng];
+  List<GeneratedColumn> get $columns =>
+      [id, name, nameEn, placeType, soi, road, lat, lng];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1219,6 +1234,14 @@ class $PlaceLandmarksTable extends PlaceLandmarks
     if (data.containsKey('place_type')) {
       context.handle(_placeTypeMeta,
           placeType.isAcceptableOrUnknown(data['place_type']!, _placeTypeMeta));
+    }
+    if (data.containsKey('soi')) {
+      context.handle(
+          _soiMeta, soi.isAcceptableOrUnknown(data['soi']!, _soiMeta));
+    }
+    if (data.containsKey('road')) {
+      context.handle(
+          _roadMeta, road.isAcceptableOrUnknown(data['road']!, _roadMeta));
     }
     if (data.containsKey('lat')) {
       context.handle(
@@ -1249,6 +1272,10 @@ class $PlaceLandmarksTable extends PlaceLandmarks
           .read(DriftSqlType.string, data['${effectivePrefix}name_en'])!,
       placeType: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}place_type'])!,
+      soi: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}soi'])!,
+      road: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}road'])!,
       lat: attachedDatabase.typeMapping
           .read(DriftSqlType.double, data['${effectivePrefix}lat'])!,
       lng: attachedDatabase.typeMapping
@@ -1267,6 +1294,12 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
   final String name;
   final String nameEn;
   final String placeType;
+
+  /// Full soi name from the map pack (e.g. `ซอย ประชาคมร่วมใจ 1`); empty if none.
+  final String soi;
+
+  /// Full road/highway name (e.g. `ถนนมิตรภาพ`, `ทางหลวงแผ่นดินหมายเลข 2440`).
+  final String road;
   final double lat;
   final double lng;
   const PlaceLandmark(
@@ -1274,6 +1307,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
       required this.name,
       required this.nameEn,
       required this.placeType,
+      required this.soi,
+      required this.road,
       required this.lat,
       required this.lng});
   @override
@@ -1283,6 +1318,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
     map['name'] = Variable<String>(name);
     map['name_en'] = Variable<String>(nameEn);
     map['place_type'] = Variable<String>(placeType);
+    map['soi'] = Variable<String>(soi);
+    map['road'] = Variable<String>(road);
     map['lat'] = Variable<double>(lat);
     map['lng'] = Variable<double>(lng);
     return map;
@@ -1294,6 +1331,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
       name: Value(name),
       nameEn: Value(nameEn),
       placeType: Value(placeType),
+      soi: Value(soi),
+      road: Value(road),
       lat: Value(lat),
       lng: Value(lng),
     );
@@ -1307,6 +1346,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
       name: serializer.fromJson<String>(json['name']),
       nameEn: serializer.fromJson<String>(json['nameEn']),
       placeType: serializer.fromJson<String>(json['placeType']),
+      soi: serializer.fromJson<String>(json['soi']),
+      road: serializer.fromJson<String>(json['road']),
       lat: serializer.fromJson<double>(json['lat']),
       lng: serializer.fromJson<double>(json['lng']),
     );
@@ -1319,6 +1360,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
       'name': serializer.toJson<String>(name),
       'nameEn': serializer.toJson<String>(nameEn),
       'placeType': serializer.toJson<String>(placeType),
+      'soi': serializer.toJson<String>(soi),
+      'road': serializer.toJson<String>(road),
       'lat': serializer.toJson<double>(lat),
       'lng': serializer.toJson<double>(lng),
     };
@@ -1329,6 +1372,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
           String? name,
           String? nameEn,
           String? placeType,
+          String? soi,
+          String? road,
           double? lat,
           double? lng}) =>
       PlaceLandmark(
@@ -1336,6 +1381,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
         name: name ?? this.name,
         nameEn: nameEn ?? this.nameEn,
         placeType: placeType ?? this.placeType,
+        soi: soi ?? this.soi,
+        road: road ?? this.road,
         lat: lat ?? this.lat,
         lng: lng ?? this.lng,
       );
@@ -1345,6 +1392,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
       name: data.name.present ? data.name.value : this.name,
       nameEn: data.nameEn.present ? data.nameEn.value : this.nameEn,
       placeType: data.placeType.present ? data.placeType.value : this.placeType,
+      soi: data.soi.present ? data.soi.value : this.soi,
+      road: data.road.present ? data.road.value : this.road,
       lat: data.lat.present ? data.lat.value : this.lat,
       lng: data.lng.present ? data.lng.value : this.lng,
     );
@@ -1357,6 +1406,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
           ..write('name: $name, ')
           ..write('nameEn: $nameEn, ')
           ..write('placeType: $placeType, ')
+          ..write('soi: $soi, ')
+          ..write('road: $road, ')
           ..write('lat: $lat, ')
           ..write('lng: $lng')
           ..write(')'))
@@ -1364,7 +1415,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
   }
 
   @override
-  int get hashCode => Object.hash(id, name, nameEn, placeType, lat, lng);
+  int get hashCode =>
+      Object.hash(id, name, nameEn, placeType, soi, road, lat, lng);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1373,6 +1425,8 @@ class PlaceLandmark extends DataClass implements Insertable<PlaceLandmark> {
           other.name == this.name &&
           other.nameEn == this.nameEn &&
           other.placeType == this.placeType &&
+          other.soi == this.soi &&
+          other.road == this.road &&
           other.lat == this.lat &&
           other.lng == this.lng);
 }
@@ -1382,6 +1436,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
   final Value<String> name;
   final Value<String> nameEn;
   final Value<String> placeType;
+  final Value<String> soi;
+  final Value<String> road;
   final Value<double> lat;
   final Value<double> lng;
   final Value<int> rowid;
@@ -1390,6 +1446,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
     this.name = const Value.absent(),
     this.nameEn = const Value.absent(),
     this.placeType = const Value.absent(),
+    this.soi = const Value.absent(),
+    this.road = const Value.absent(),
     this.lat = const Value.absent(),
     this.lng = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1399,6 +1457,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
     required String name,
     this.nameEn = const Value.absent(),
     this.placeType = const Value.absent(),
+    this.soi = const Value.absent(),
+    this.road = const Value.absent(),
     required double lat,
     required double lng,
     this.rowid = const Value.absent(),
@@ -1411,6 +1471,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
     Expression<String>? name,
     Expression<String>? nameEn,
     Expression<String>? placeType,
+    Expression<String>? soi,
+    Expression<String>? road,
     Expression<double>? lat,
     Expression<double>? lng,
     Expression<int>? rowid,
@@ -1420,6 +1482,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
       if (name != null) 'name': name,
       if (nameEn != null) 'name_en': nameEn,
       if (placeType != null) 'place_type': placeType,
+      if (soi != null) 'soi': soi,
+      if (road != null) 'road': road,
       if (lat != null) 'lat': lat,
       if (lng != null) 'lng': lng,
       if (rowid != null) 'rowid': rowid,
@@ -1431,6 +1495,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
       Value<String>? name,
       Value<String>? nameEn,
       Value<String>? placeType,
+      Value<String>? soi,
+      Value<String>? road,
       Value<double>? lat,
       Value<double>? lng,
       Value<int>? rowid}) {
@@ -1439,6 +1505,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
       name: name ?? this.name,
       nameEn: nameEn ?? this.nameEn,
       placeType: placeType ?? this.placeType,
+      soi: soi ?? this.soi,
+      road: road ?? this.road,
       lat: lat ?? this.lat,
       lng: lng ?? this.lng,
       rowid: rowid ?? this.rowid,
@@ -1460,6 +1528,12 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
     if (placeType.present) {
       map['place_type'] = Variable<String>(placeType.value);
     }
+    if (soi.present) {
+      map['soi'] = Variable<String>(soi.value);
+    }
+    if (road.present) {
+      map['road'] = Variable<String>(road.value);
+    }
     if (lat.present) {
       map['lat'] = Variable<double>(lat.value);
     }
@@ -1479,6 +1553,8 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
           ..write('name: $name, ')
           ..write('nameEn: $nameEn, ')
           ..write('placeType: $placeType, ')
+          ..write('soi: $soi, ')
+          ..write('road: $road, ')
           ..write('lat: $lat, ')
           ..write('lng: $lng, ')
           ..write('rowid: $rowid')
@@ -2860,6 +2936,8 @@ typedef $$PlaceLandmarksTableCreateCompanionBuilder = PlaceLandmarksCompanion
   required String name,
   Value<String> nameEn,
   Value<String> placeType,
+  Value<String> soi,
+  Value<String> road,
   required double lat,
   required double lng,
   Value<int> rowid,
@@ -2870,6 +2948,8 @@ typedef $$PlaceLandmarksTableUpdateCompanionBuilder = PlaceLandmarksCompanion
   Value<String> name,
   Value<String> nameEn,
   Value<String> placeType,
+  Value<String> soi,
+  Value<String> road,
   Value<double> lat,
   Value<double> lng,
   Value<int> rowid,
@@ -2895,6 +2975,12 @@ class $$PlaceLandmarksTableFilterComposer
 
   ColumnFilters<String> get placeType => $composableBuilder(
       column: $table.placeType, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get soi => $composableBuilder(
+      column: $table.soi, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get road => $composableBuilder(
+      column: $table.road, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<double> get lat => $composableBuilder(
       column: $table.lat, builder: (column) => ColumnFilters(column));
@@ -2924,6 +3010,12 @@ class $$PlaceLandmarksTableOrderingComposer
   ColumnOrderings<String> get placeType => $composableBuilder(
       column: $table.placeType, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get soi => $composableBuilder(
+      column: $table.soi, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get road => $composableBuilder(
+      column: $table.road, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<double> get lat => $composableBuilder(
       column: $table.lat, builder: (column) => ColumnOrderings(column));
 
@@ -2951,6 +3043,12 @@ class $$PlaceLandmarksTableAnnotationComposer
 
   GeneratedColumn<String> get placeType =>
       $composableBuilder(column: $table.placeType, builder: (column) => column);
+
+  GeneratedColumn<String> get soi =>
+      $composableBuilder(column: $table.soi, builder: (column) => column);
+
+  GeneratedColumn<String> get road =>
+      $composableBuilder(column: $table.road, builder: (column) => column);
 
   GeneratedColumn<double> get lat =>
       $composableBuilder(column: $table.lat, builder: (column) => column);
@@ -2990,6 +3088,8 @@ class $$PlaceLandmarksTableTableManager extends RootTableManager<
             Value<String> name = const Value.absent(),
             Value<String> nameEn = const Value.absent(),
             Value<String> placeType = const Value.absent(),
+            Value<String> soi = const Value.absent(),
+            Value<String> road = const Value.absent(),
             Value<double> lat = const Value.absent(),
             Value<double> lng = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -2999,6 +3099,8 @@ class $$PlaceLandmarksTableTableManager extends RootTableManager<
             name: name,
             nameEn: nameEn,
             placeType: placeType,
+            soi: soi,
+            road: road,
             lat: lat,
             lng: lng,
             rowid: rowid,
@@ -3008,6 +3110,8 @@ class $$PlaceLandmarksTableTableManager extends RootTableManager<
             required String name,
             Value<String> nameEn = const Value.absent(),
             Value<String> placeType = const Value.absent(),
+            Value<String> soi = const Value.absent(),
+            Value<String> road = const Value.absent(),
             required double lat,
             required double lng,
             Value<int> rowid = const Value.absent(),
@@ -3017,6 +3121,8 @@ class $$PlaceLandmarksTableTableManager extends RootTableManager<
             name: name,
             nameEn: nameEn,
             placeType: placeType,
+            soi: soi,
+            road: road,
             lat: lat,
             lng: lng,
             rowid: rowid,

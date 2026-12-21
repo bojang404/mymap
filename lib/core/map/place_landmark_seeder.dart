@@ -17,7 +17,7 @@ class PlaceLandmarkSeeder {
   static const String justiceAssetPath = 'assets/map_packs/th_justice_agencies.json';
   static const String _metaSeedVersion = 'landmarks_seed_version';
   static const String metaCoreOtaUpdatedAt = 'landmarks_ota_updated_at';
-  static const String currentSeedVersion = 'v13_kk_dopa_and_longdo_verified_pois';
+  static const String currentSeedVersion = 'v15_community_labels_soi_road';
   static const String coreOtaBaseUrl =
       'https://raw.githubusercontent.com/bojang404/mymap/main/assets/map_packs';
 
@@ -97,6 +97,8 @@ class PlaceLandmarkSeeder {
           name: Value(name),
           nameEn: Value(item['name_en']?.toString() ?? ''),
           placeType: Value(item['place_type']?.toString() ?? 'village'),
+          soi: Value(item['soi']?.toString().trim() ?? ''),
+          road: Value(item['road']?.toString().trim() ?? ''),
           lat: Value(lat),
           lng: Value(lng),
         ),

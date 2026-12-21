@@ -31,11 +31,25 @@ def main() -> None:
         a = str(x.get("a") or "").strip()
         if not m:
             continue
+        # Rows 50+ in this source are municipal communities (ชุมชน), not official
+        # หมู่ที่ values: ต.ในเมือง อ.บ้านไผ่ has 50-88 and ต.เมืองพล has 50-63.
+        # Official DOPA village numbers in these tambons are 1-11 only.
+        is_community = moo.isdigit() and int(moo) >= 50
+        if is_community:
+            m = m.replace("เมื่องเก่า", "เมืองเก่า")
+            community_name = m if m.startswith("ชุมชน") else f"ชุมชน{m}"
+            label = f"{community_name} ต.{t} อ.{a}"
+            name_en = f"{community_name} {t} {a}"
+            place_type = "village"
+        else:
+            label = f"บ้าน{m} ม.{moo} ต.{t} อ.{a}"
+            name_en = f"หมู่ {moo} {m} {t} {a}"
+            place_type = "moo_village"
         added.append({
             "id": f"kk8_moo_{i}",
-            "name": f"บ้าน{m} ม.{moo} ต.{t} อ.{a}",
-            "name_en": f"หมู่ {moo} {m} {t} {a}",
-            "place_type": "moo_village",
+            "name": label,
+            "name_en": name_en,
+            "place_type": place_type,
             "lat": round(float(lat), 6),
             "lng": round(float(lon), 6),
         })

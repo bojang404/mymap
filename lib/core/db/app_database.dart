@@ -51,6 +51,10 @@ class PlaceLandmarks extends Table {
   TextColumn get name => text()();
   TextColumn get nameEn => text().withDefault(const Constant(''))();
   TextColumn get placeType => text().withDefault(const Constant('village'))();
+  /// Full soi name from the map pack (e.g. `ซอย ประชาคมร่วมใจ 1`); empty if none.
+  TextColumn get soi => text().withDefault(const Constant(''))();
+  /// Full road/highway name (e.g. `ถนนมิตรภาพ`, `ทางหลวงแผ่นดินหมายเลข 2440`).
+  TextColumn get road => text().withDefault(const Constant(''))();
   RealColumn get lat => real()();
   RealColumn get lng => real()();
 
@@ -92,7 +96,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -154,6 +158,10 @@ class AppDatabase extends _$AppDatabase {
               CREATE INDEX IF NOT EXISTS idx_visit_logs_pin_time
               ON visit_logs(pin_id, visited_at DESC);
             ''');
+          }
+          if (from >= 2 && from < 5) {
+            await m.addColumn(placeLandmarks, placeLandmarks.soi);
+            await m.addColumn(placeLandmarks, placeLandmarks.road);
           }
         },
       );
@@ -458,8 +466,10 @@ class AppDatabase extends _$AppDatabase {
     for (final group in groups) {
       final orParts = <String>[];
       for (final term in group) {
-        orParts.add('(pl.name LIKE ? OR pl.name_en LIKE ?)');
+        orParts.add('(pl.name LIKE ? OR pl.name_en LIKE ? OR pl.soi LIKE ? OR pl.road LIKE ?)');
         final pat = '%$term%';
+        vars.add(Variable.withString(pat));
+        vars.add(Variable.withString(pat));
         vars.add(Variable.withString(pat));
         vars.add(Variable.withString(pat));
       }
@@ -504,8 +514,16 @@ class AppDatabase extends _$AppDatabase {
 
   /// Offline reverse-geocoding: finds the closest village/subdistrict in
   /// `place_landmarks` and parses its Thai `ม.`, `ต.`, `อ.` fields for prefill.
-  Future<({String villageName, String moo, String subdistrict, String district, double distanceMeters})?>
-      findNearestVillageAddress(double lat, double lng) async {
+  Future<
+      ({
+        String villageName,
+        String moo,
+        String soi,
+        String road,
+        String subdistrict,
+        String district,
+        double distanceMeters,
+      })?> findNearestVillageAddress(double lat, double lng) async {
     const delta = 0.08; // ~8.8 km bounding box around pin
     final candidates = await (select(placeLandmarks)
           ..where((t) =>
@@ -538,6 +556,8 @@ class AppDatabase extends _$AppDatabase {
     return (
       villageName: village.isNotEmpty ? 'บ้าน$village' : name,
       moo: moo,
+      soi: best.soi.trim(),
+      road: best.road.trim(),
       subdistrict: subdistrict,
       district: district,
       distanceMeters: actualMeters,

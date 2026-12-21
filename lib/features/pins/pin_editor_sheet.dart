@@ -10,7 +10,11 @@ import '../../core/db/app_database.dart';
 import '../../core/io/camera_photo_service.dart';
 import '../../core/io/pdf_report_service.dart';
 import '../../core/io/pin_import_service.dart';
+import '../../core/io/thai_address_parser.dart';
 import 'qr_share_sheet.dart';
+
+export '../../core/io/thai_address_parser.dart'
+    show combineRoadAndSoi, parseRoadAndSoi, parseThaiAddressPrefill;
 
 const List<String> kQuickFieldNotes = [
   'บ้านปิด',
@@ -37,84 +41,6 @@ final List<String> kZoneCodes = List<String>.generate(
   23,
   (i) => 'Z${(i + 1).toString().padLeft(2, '0')}',
 );
-
-/// Parses stored `roadOrSoi` string (e.g. `ซอย 5 ถนนมิตรภาพ`) into separate
-/// `(soi, road)` fields while keeping full compatibility with Google Sheets.
-({String soi, String road}) parseRoadAndSoi(String raw) {
-  final text = raw.trim();
-  if (text.isEmpty) return (soi: '', road: '');
-  final soiMatch = RegExp(r'(?:ซอย|ซ\.)\s*([^\s]+(?:\s+[^\s]+)*?)(?=\s+(?:ถนน|ถ\.)|$)').firstMatch(text);
-  final roadMatch = RegExp(r'(?:ถนน|ถ\.)\s*(.+)$').firstMatch(text);
-  if (soiMatch != null || roadMatch != null) {
-    return (
-      soi: soiMatch?.group(1)?.trim() ?? '',
-      road: roadMatch?.group(1)?.trim() ?? '',
-    );
-  }
-  return (soi: '', road: text);
-}
-
-/// Combines separate `soi` and `road` inputs back into `roadOrSoi`.
-String combineRoadAndSoi(String soi, String road) {
-  final s = soi.trim().replaceFirst(RegExp(r'^(?:ซอย|ซ\.)\s*'), '');
-  final r = road.trim().replaceFirst(RegExp(r'^(?:ถนน|ถ\.)\s*'), '');
-  final parts = <String>[
-    if (s.isNotEmpty) 'ซอย $s',
-    if (r.isNotEmpty) 'ถนน $r',
-  ];
-  return parts.join(' ');
-}
-
-/// Parses a Thai place name & address string (e.g. from Longdo Map Search API)
-/// into structured prefill fields for [PinEditorSheet].
-({
-  String houseNo,
-  String moo,
-  String soi,
-  String road,
-  String subdistrict,
-  String district,
-  String note,
-}) parseThaiAddressPrefill(String name, String address) {
-  final combined = '${name.trim()} ${address.trim()}'.trim();
-  final moo = RegExp(r'(?:ม\.|หมู่ที่|หมู่)\s*(\d+)').firstMatch(combined)?.group(1)?.trim() ?? '';
-  final subdistrict =
-      RegExp(r'(?:ต\.|ตำบล)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
-  final district =
-      RegExp(r'(?:อ\.|อำเภอ)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
-  final soi =
-      RegExp(r'(?:ซอย|ซ\.)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
-  final road =
-      RegExp(r'(?:ถนน|ถ\.)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
-
-  // Try extracting an explicit house number like "บ้านเลขที่ 99/1" or leading "332 ถนน..."
-  String houseNo = '';
-  final explicitNo = RegExp(r'บ้านเลขที่\s*(\d+(?:/\d+)?)').firstMatch(combined);
-  final leadingNo = RegExp(r'^(\d+(?:/\d+)?)(?:\s|$)').firstMatch(address.trim()) ??
-      RegExp(r'^(\d+(?:/\d+)?)(?:\s|$)').firstMatch(name.trim());
-  if (explicitNo != null) {
-    houseNo = explicitNo.group(1)!.trim();
-  } else if (leadingNo != null) {
-    houseNo = leadingNo.group(1)!.trim();
-  } else {
-    houseNo = name.trim();
-  }
-
-  final noteParts = <String>[
-    if (name.trim().isNotEmpty && name.trim() != houseNo) name.trim(),
-    if (address.trim().isNotEmpty) address.trim(),
-  ];
-
-  return (
-    houseNo: houseNo,
-    moo: moo,
-    soi: soi,
-    road: road,
-    subdistrict: subdistrict,
-    district: district,
-    note: noteParts.join(' · '),
-  );
-}
 
 /// Modal bottom sheet for creating or editing a [HousePin] with GPS capture
 /// and offline reverse-geocoding prefill from Khon Kaen village coordinates.
@@ -252,9 +178,20 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
   Future<void> _autoGuessAddress(double lat, double lng, {bool overwriteEmptyOnly = true}) async {
     final guess = await widget.db.findNearestVillageAddress(lat, lng);
     if (guess == null || !mounted) return;
+    final guessedRoadSoi = parseRoadAndSoi(
+      [if (guess.soi.isNotEmpty) guess.soi, if (guess.road.isNotEmpty) guess.road].join(' '),
+    );
+    final guessedSoi = guessedRoadSoi.soi;
+    final guessedRoad = guessedRoadSoi.road;
     setState(() {
       if (!overwriteEmptyOnly || _mooCtrl.text.trim().isEmpty) {
         if (guess.moo.isNotEmpty) _mooCtrl.text = guess.moo;
+      }
+      if (!overwriteEmptyOnly || _soiCtrl.text.trim().isEmpty) {
+        if (guessedSoi.isNotEmpty) _soiCtrl.text = guessedSoi;
+      }
+      if (!overwriteEmptyOnly || _roadCtrl.text.trim().isEmpty) {
+        if (guessedRoad.isNotEmpty) _roadCtrl.text = guessedRoad;
       }
       if (!overwriteEmptyOnly || _subdistrictCtrl.text.trim().isEmpty) {
         if (guess.subdistrict.isNotEmpty) _subdistrictCtrl.text = guess.subdistrict;
@@ -268,6 +205,8 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
       _guessedHint =
           'เดาจากพิกัดใกล้สุด: ${guess.villageName}'
           '${guess.moo.isNotEmpty ? ' ม.${guess.moo}' : ''}'
+          '${guess.soi.isNotEmpty ? ' ${guess.soi}' : ''}'
+          '${guess.road.isNotEmpty ? ' ${guess.road}' : ''}'
           '${guess.subdistrict.isNotEmpty ? ' ต.${guess.subdistrict}' : ''}'
           '${guess.district.isNotEmpty ? ' อ.${guess.district}' : ''}'
           ' (ห่าง ~$distStr)';

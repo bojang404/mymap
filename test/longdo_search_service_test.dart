@@ -91,4 +91,24 @@ void main() {
     expect(parsed.district, 'พล');
     expect(parsed.note, contains('ศาลจังหวัดพล'));
   });
+
+  test('parseThaiAddressPrefill supports multi-word soi, highways, and road-only addresses', () {
+    final split = parseThaiAddressPrefill(
+      'จุดปักหมุด',
+      'ซอย ประชาคมร่วมใจ 1 ถนนศรีจันทร์ ต.ในเมือง อ.เมืองขอนแก่น จ.ขอนแก่น 40000',
+    );
+    expect(split.soi, 'ประชาคมร่วมใจ 1');
+    expect(split.road, 'ศรีจันทร์');
+    expect(split.subdistrict, 'ในเมือง');
+    expect(split.district, 'เมืองขอนแก่น');
+
+    final highway = parseThaiAddressPrefill(
+      'บ้านหนองแก',
+      'ทางหลวงแผ่นดินหมายเลข 2440 ต.บ้านไผ่ อ.บ้านไผ่ จ.ขอนแก่น 40110',
+    );
+    expect(highway.soi, '');
+    expect(highway.road, 'ทางหลวงแผ่นดินหมายเลข 2440');
+    expect(highway.subdistrict, 'บ้านไผ่');
+    expect(highway.district, 'บ้านไผ่');
+  });
 }

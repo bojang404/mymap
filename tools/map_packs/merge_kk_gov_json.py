@@ -110,15 +110,27 @@ def main() -> None:
         elif gid == "4" and mname and aname:
             village_buckets[(aname, tname, mcode, mname)].append((lat, lon))
 
-    # Build deduplicated moo villages from unnamed Group 4 (covers all 26 districts!)
+    # Build deduplicated villages/communities from unnamed Group 4 (covers all 26 districts!)
+    # DOPA village codes are 8 digits (tcode 6 + moo 2).  9-digit mcode values in
+    # municipal areas identify communities (ชุมชน), not หมู่ที่; never take their
+    # last two digits as a village number.
     added_villages: list[dict[str, Any]] = []
     for (aname, tname, mcode, mname), pts in sorted(village_buckets.items()):
-        moo_num = ""
-        if len(mcode) >= 2 and mcode[-2:].isdigit():
-            val = int(mcode[-2:])
-            if 1 <= val <= 40:
-                moo_num = str(val)
-        label = f"บ้าน{mname}" + (f" ม.{moo_num}" if moo_num else "") + (f" ต.{tname}" if tname else "") + f" อ.{aname}"
+        is_community = len(mcode) >= 9
+        if is_community:
+            community_name = mname if mname.startswith("ชุมชน") else f"ชุมชน{mname}"
+            label = community_name + (f" ต.{tname}" if tname else "") + f" อ.{aname}"
+            name_en = " ".join(part for part in (community_name, tname, aname) if part)
+            place_type = "village"
+        else:
+            moo_num = ""
+            if len(mcode) == 8 and mcode[-2:].isdigit():
+                val = int(mcode[-2:])
+                if 1 <= val <= 99:
+                    moo_num = str(val)
+            label = f"บ้าน{mname}" + (f" ม.{moo_num}" if moo_num else "") + (f" ต.{tname}" if tname else "") + f" อ.{aname}"
+            name_en = f"หมู่ {moo_num} {mname} {tname} {aname}".strip()
+            place_type = "moo_village"
         if label.lower() in existing_moo_keys:
             continue
         existing_moo_keys.add(label.lower())
@@ -128,8 +140,8 @@ def main() -> None:
         added_villages.append({
             "id": f"kkgov_moo_{mcode or len(added_villages)}",
             "name": label,
-            "name_en": f"หมู่ {moo_num} {mname} {tname} {aname}".strip(),
-            "place_type": "moo_village",
+            "name_en": name_en,
+            "place_type": place_type,
             "lat": round(avg_lat, 6),
             "lng": round(avg_lon, 6),
         })

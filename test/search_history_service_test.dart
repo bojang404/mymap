@@ -24,6 +24,8 @@ void main() {
         name: 'ศาลจังหวัดพล',
         nameEn: 'Phon Provincial Court',
         placeType: 'justice',
+        soi: '',
+        road: '',
         lat: 15.8156,
         lng: 102.5985,
       ),

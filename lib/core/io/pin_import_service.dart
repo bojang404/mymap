@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'package:xml/xml.dart';
 
 import '../db/app_database.dart';
+import '../io/thai_address_parser.dart';
 
 enum DuplicateResolution { skip, overwrite, importAsNew }
 
@@ -125,28 +126,35 @@ class PinImportService {
     );
   }
 
-  /// Auto-fills missing `subdistrict` / `district` (and nearby `moo`) using
+  /// Auto-fills missing `subdistrict` / `district` (and nearby `moo`), plus
+  /// `roadOrSoi` when the nearest mapped place has soi/road names, using
   /// offline reverse-geocoding against `place_landmarks` for KML/KMZ/CSV rows
   /// that only contain a house number + coordinates.
   Future<List<ImportedPin>> enrichMissingAddresses(List<ImportedPin> pins) async {
     if (pins.isEmpty) return pins;
     final out = <ImportedPin>[];
     for (final pin in pins) {
-      if (pin.subdistrict.isNotEmpty && pin.district.isNotEmpty) {
+      final needsAdmin = pin.subdistrict.isEmpty || pin.district.isEmpty;
+      final needsRoad = pin.roadOrSoi.isEmpty;
+      if (!needsAdmin && !needsRoad) {
         out.add(pin);
         continue;
       }
       final guess = await _db.findNearestVillageAddress(pin.lat, pin.lng);
-      if (guess == null || guess.distanceMeters > 8000) {
+      if (guess == null || (needsAdmin && guess.distanceMeters > 8000)) {
         out.add(pin);
         continue;
       }
+      final guessedRoadOrSoi = combineRoadAndSoi(guess.soi, guess.road);
+      final nearEnough = guess.distanceMeters <= 1500;
       out.add(
         ImportedPin(
           id: pin.id,
           houseNo: pin.houseNo,
-          moo: (pin.moo.isEmpty && guess.distanceMeters <= 1500) ? guess.moo : pin.moo,
-          roadOrSoi: pin.roadOrSoi,
+          moo: (pin.moo.isEmpty && nearEnough) ? guess.moo : pin.moo,
+          roadOrSoi: pin.roadOrSoi.isNotEmpty
+              ? pin.roadOrSoi
+              : (nearEnough ? guessedRoadOrSoi : ''),
           subdistrict: pin.subdistrict.isNotEmpty ? pin.subdistrict : guess.subdistrict,
           district: pin.district.isNotEmpty ? pin.district : guess.district,
           province: pin.province,
@@ -154,6 +162,7 @@ class PinImportService {
           refCode: pin.refCode,
           lat: pin.lat,
           lng: pin.lng,
+          gpsAccuracy: pin.gpsAccuracy,
           visitStatus: pin.visitStatus,
           note: pin.note,
         ),
@@ -279,12 +288,20 @@ class PinImportService {
       }
 
       final houseNo = col(row, ['house_no', 'houseno', 'บ้านเลขที่', 'name']);
+      final roadOrSoiRaw = col(row, ['road_or_soi']);
+      final soiCol = col(row, ['soi', 'ซอย']);
+      final roadCol = col(row, ['road', 'ถนน']);
+      final roadOrSoi = roadOrSoiRaw.isNotEmpty
+          ? roadOrSoiRaw
+          : (soiCol.isNotEmpty || roadCol.isNotEmpty
+              ? combineRoadAndSoi(soiCol, roadCol)
+              : '');
       pins.add(
         ImportedPin(
           id: _emptyToNull(col(row, ['id'])),
           houseNo: houseNo.isNotEmpty ? houseNo : 'ไม่ระบุ',
           moo: col(row, ['moo', 'หมู่', 'หมู่ที่']),
-          roadOrSoi: col(row, ['road_or_soi', 'road', 'soi', 'ถนน', 'ซอย']),
+          roadOrSoi: roadOrSoi,
           subdistrict: col(row, ['subdistrict', 'tambon', 'ตำบล']),
           district: col(row, ['district', 'amphoe', 'อำเภอ']),
           province: col(row, ['province', 'changwat', 'จังหวัด']).isNotEmpty
