@@ -2517,7 +2517,11 @@ class _MapScreenState extends State<MapScreen> {
                           child: const Text('ยกเลิก'),
                         ),
                         const SizedBox(width: 8),
-                        OutlinedButton.icon(
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF1565C0),
+                            foregroundColor: Colors.white,
+                          ),
                           onPressed: _locatingGps ? null : _goToMyLocation,
                           icon: const Icon(Icons.my_location, size: 16),
                           label: const Text('GPS'),
@@ -2602,15 +2606,26 @@ class _MapScreenState extends State<MapScreen> {
                       child: const Icon(Icons.mic),
                     ),
                     const SizedBox(height: 10),
-                    FloatingActionButton.small(
+                    FloatingActionButton(
                       heroTag: 'my_location_fab',
                       tooltip: 'ตำแหน่งของฉัน (GPS)',
+                      elevation: 5,
+                      shape: const CircleBorder(
+                        side: BorderSide(color: Colors.white, width: 2.2),
+                      ),
                       onPressed: _locatingGps ? null : _goToMyLocation,
-                      backgroundColor: Theme.of(context).colorScheme.surface,
-                      foregroundColor: _myLocationEnabled
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.onSurface,
-                      child: const Icon(Icons.my_location),
+                      backgroundColor: const Color(0xFF1565C0),
+                      foregroundColor: Colors.white,
+                      child: _locatingGps
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.my_location, size: 26),
                     ),
                     const SizedBox(height: 10),
                     FloatingActionButton.extended(
