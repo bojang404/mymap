@@ -15,7 +15,7 @@ class PlaceLandmarkSeeder {
   static const String poisAssetPath = 'assets/map_packs/khonkaen_pois.json';
   static const String justiceAssetPath = 'assets/map_packs/th_justice_agencies.json';
   static const String _metaSeedVersion = 'landmarks_seed_version';
-  static const String currentSeedVersion = 'v11_kk_complete_pois_and_th_justice';
+  static const String currentSeedVersion = 'v12_kk_clean_villages_and_pois';
 
   final AppDatabase _db;
 
@@ -40,6 +40,7 @@ class PlaceLandmarkSeeder {
       ..._parseEntries(justiceRaw),
     ];
 
+    await _db.customStatement("DELETE FROM place_landmarks WHERE place_type = 'moo_village'");
     await _db.seedLandmarksBatch(entries);
     await _db.setSyncMeta(_metaSeedVersion, currentSeedVersion);
     return _db.countLandmarks();

@@ -1,7 +1,7 @@
 name: osm_pinmap_offline
 description: Offline-first house pin & navigation app on OpenStreetMap for low-RAM Android devices.
 publish_to: "none"
-version: 1.0.3+4
+version: 1.1.0+5
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -27,6 +27,7 @@ dependencies:
   crypto: ^3.0.3
   flutter_tts: ^4.2.0
   uuid: ^4.5.1
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

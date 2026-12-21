@@ -8,17 +8,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
+import '../../core/io/camera_photo_service.dart';
 import '../../core/io/google_maps_io_service.dart';
 import '../../core/map/map_pack_manager.dart';
 import '../../core/routing/route_service.dart';
+import '../../core/routing/trip_log_service.dart';
 import '../../core/search/smart_search_helper.dart';
 import '../../core/search/voice_search_service.dart';
 import '../navigation/in_app_nav_controller.dart';
 import '../pins/pin_editor_sheet.dart';
+import '../pins/qr_share_sheet.dart';
 import '../routing/multi_stop_sheet.dart';
 import 'viewport_pin_loader.dart';
 
@@ -80,6 +84,11 @@ class _MapScreenState extends State<MapScreen> {
   final _mapsIo = GoogleMapsIoService();
   final _routeService = RouteService();
   final _voiceSearch = const VoiceSearchService();
+  final _photoService = const CameraPhotoService();
+  late final TripLogService _tripLogService;
+  double _tripDistanceKm = 0.0;
+  List<HousePin> _missionQueue = const [];
+  int _missionIndex = 0;
   MapLibreMapController? _controller;
   ViewportPinLoader? _loader;
   ActiveMapStyle? _activeStyle;
@@ -87,6 +96,9 @@ class _MapScreenState extends State<MapScreen> {
   bool _isCapped = false;
   String? _selectedZone;
   String? _selectedVisitStatus; // null = all, 'PENDING_VISIT', 'VISITED'
+  String? _selectedDistrict;
+  String? _selectedSubdistrict;
+  String? _selectedAssignee;
   bool _satelliteMode = false;
   bool _darkMode = false;
   bool _showPois = true;
@@ -113,6 +125,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _tripLogService = TripLogService(widget.db);
     widget.focusRequest?.addListener(_onFocusRequested);
     _loadActiveStyle();
   }
@@ -137,6 +150,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     widget.focusRequest?.removeListener(_onFocusRequested);
+    _tripLogService.dispose();
     _navController?.dispose();
     _loader?.dispose();
     super.dispose();
@@ -768,6 +782,8 @@ class _MapScreenState extends State<MapScreen> {
       _activeRouteLabel = 'เส้นทาง ${res.orderedPins.length} หลัง';
       _activeRouteTarget = LatLng(res.orderedPins.last.lat, res.orderedPins.last.lng);
       _activeMultiStops = res.orderedPins.map((p) => (p.lat, p.lng)).toList();
+      _missionQueue = List<HousePin>.from(res.orderedPins);
+      _missionIndex = 0;
     });
     await _loader?.setRoutePolyline(pts);
 
@@ -806,6 +822,7 @@ class _MapScreenState extends State<MapScreen> {
     final nav = InAppNavController(
       route: route,
       destinationLabel: _activeRouteLabel,
+      onOffRoute: _handleOffRoute,
       onPositionUpdated: (lat, lng, heading) {
         unawaited(_checkNearbyPendingPin(lat, lng));
         if (!mounted || !_followNavCamera) return;
@@ -838,6 +855,174 @@ class _MapScreenState extends State<MapScreen> {
       _navController = null;
       _followNavCamera = true;
     });
+  }
+
+  Future<void> _handleOffRoute(double lat, double lng) async {
+    final target = _activeRouteTarget;
+    if (target == null || !mounted) return;
+    try {
+      final newRoute = await _routeService.calculateRoute(
+        fromLat: lat,
+        fromLng: lng,
+        toLat: target.latitude,
+        toLng: target.longitude,
+      );
+      if (!mounted) return;
+      setState(() {
+        _activeRoute = newRoute;
+      });
+      await _loader?.setRoutePolyline(newRoute.polyline);
+      _navController?.updateRoute(newRoute);
+    } catch (_) {
+      // Keep existing route if reroute fails
+    }
+  }
+
+  Future<void> _toggleTripRecording() async {
+    if (_tripLogService.isRecording) {
+      final saved = await _tripLogService.stopAndSave();
+      if (!mounted) return;
+      setState(() => _tripDistanceKm = 0.0);
+      if (saved != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('บันทึกเส้นทางแล้ว (${saved.distanceKm.toStringAsFixed(2)} กม.)'),
+            action: SnackBarAction(
+              label: 'ส่งออก GPX',
+              onPressed: () => TripLogService.shareTripAsGpx(saved),
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('หยุดบันทึกเส้นทาง (ยังไม่มีการเคลื่อนที่)')),
+        );
+      }
+      return;
+    }
+
+    final pos = await _getCurrentPosition();
+    if (!mounted) return;
+    await _tripLogService.startRecording(
+      onUpdated: (km, _) {
+        if (mounted) setState(() => _tripDistanceKm = km);
+      },
+    );
+    if (pos != null) {
+      _tripLogService.addPoint(
+        pos.latitude,
+        pos.longitude,
+        DateTime.now().millisecondsSinceEpoch,
+        minDistanceMeters: 0,
+      );
+    }
+    setState(() => _tripDistanceKm = _tripLogService.distanceKm);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('เริ่มบันทึกเส้นทางลงพื้นที่ (Trip Log) แล้ว')),
+    );
+  }
+
+  Future<void> _handleMissionCheckIn(String status) async {
+    if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
+    final pin = _missionQueue[_missionIndex];
+    final now = DateTime.now().toUtc();
+
+    await widget.db.insertVisitLog(
+      VisitLogsCompanion.insert(
+        id: const Uuid().v4(),
+        pinId: pin.id,
+        visitStatus: Value(status),
+        note: Value(status == 'NOT_HOME' ? 'ไม่พบตัว (ภารกิจประจำวัน)' : 'เยี่ยมแล้ว (ภารกิจประจำวัน)'),
+        assignee: Value(AppPreferences.defaultAssignee),
+        visitedAt: now,
+      ),
+    );
+    if (status == 'VISITED') {
+      await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id))).write(
+        HousePinsCompanion(
+          visitStatus: const Value('VISITED'),
+          syncStatus: const Value('PENDING'),
+          updatedAt: Value(now),
+        ),
+      );
+      await _loader?.refreshNow();
+    }
+    await _advanceMissionStop(
+      feedback: status == 'VISITED'
+          ? 'บันทึกเยี่ยมแล้ว: บ้านเลขที่ ${pin.houseNo}'
+          : 'บันทึกไม่พบตัว: บ้านเลขที่ ${pin.houseNo}',
+    );
+  }
+
+  Future<void> _handleMissionPhoto() async {
+    if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
+    final pin = _missionQueue[_missionIndex];
+    final res = await _photoService.takePhoto();
+    if (res == null || !mounted) return;
+
+    if (AppPreferences.photoWatermarkEnabled) {
+      final lines = CameraPhotoService.formatWatermarkLines(
+        houseNo: pin.houseNo,
+        moo: pin.moo,
+        subdistrict: pin.subdistrict,
+        lat: res.lat ?? pin.lat,
+        lng: res.lng ?? pin.lng,
+      );
+      await _photoService.stampWatermark(res.savedPath, lines);
+    }
+
+    final now = DateTime.now().toUtc();
+    await widget.db.insertVisitLog(
+      VisitLogsCompanion.insert(
+        id: const Uuid().v4(),
+        pinId: pin.id,
+        visitStatus: const Value('VISITED'),
+        note: const Value('ถ่ายภาพประกอบการเยี่ยม'),
+        photoPath: Value(res.savedPath),
+        assignee: Value(AppPreferences.defaultAssignee),
+        visitedAt: now,
+      ),
+    );
+    await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id))).write(
+      HousePinsCompanion(
+        photoPath: Value(res.savedPath),
+        photoDriveId: const Value(null),
+        syncStatus: const Value('PENDING'),
+        updatedAt: Value(now),
+      ),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('บันทึกรูปลายน้ำ (วัน-พิกัด-บ้านเลขที่) สำหรับ ${pin.houseNo} แล้ว')),
+      );
+    }
+  }
+
+  Future<void> _advanceMissionStop({String? feedback}) async {
+    if (_missionIndex + 1 < _missionQueue.length) {
+      setState(() => _missionIndex++);
+      final next = _missionQueue[_missionIndex];
+      if (feedback != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$feedback → ไปหลังถัดไป: ${next.houseNo}')),
+        );
+      }
+      await _navigateDirectlyTo(
+        toLat: next.lat,
+        toLng: next.lng,
+        label: 'บ้านเลขที่ ${next.houseNo}',
+      );
+    } else {
+      setState(() {
+        _missionQueue = const [];
+        _missionIndex = 0;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${feedback ?? 'เสร็จสิ้น'} — ครบทุกหลังในภารกิจวันนี้แล้ว!')),
+        );
+      }
+    }
   }
 
   Future<void> _handleInNavVoiceCommand() async {
@@ -1139,123 +1324,333 @@ class _MapScreenState extends State<MapScreen> {
     } else if (_selectedVisitStatus == 'VISITED') {
       parts.add('เยี่ยมแล้ว');
     }
+    if (_selectedSubdistrict != null) {
+      parts.add('ต.${_selectedSubdistrict!}');
+    } else if (_selectedDistrict != null) {
+      parts.add('อ.${_selectedDistrict!}');
+    }
+    if (_selectedAssignee != null) {
+      parts.add(_selectedAssignee!);
+    }
     if (_selectedZone != null) {
       parts.add(_selectedZone!);
     }
     return parts.isEmpty ? 'ตัวกรอง' : parts.join(' · ');
   }
 
-  bool get _hasActiveFilter => _selectedVisitStatus != null || _selectedZone != null;
+  bool get _hasActiveFilter =>
+      _selectedVisitStatus != null ||
+      _selectedZone != null ||
+      _selectedDistrict != null ||
+      _selectedSubdistrict != null ||
+      _selectedAssignee != null;
+
+  Future<void> _zoomToFilteredPins(List<HousePin> allPins) async {
+    final matching = allPins.where((p) {
+      if (_selectedVisitStatus != null && p.visitStatus != _selectedVisitStatus) return false;
+      if (_selectedZone != null && p.zoneCode != _selectedZone) return false;
+      if (_selectedDistrict != null && p.district.trim() != _selectedDistrict) return false;
+      if (_selectedSubdistrict != null && p.subdistrict.trim() != _selectedSubdistrict) return false;
+      if (_selectedAssignee != null && p.assignee.trim() != _selectedAssignee) return false;
+      return true;
+    }).toList();
+    if (matching.isEmpty) return;
+    if (matching.length == 1) {
+      await _controller?.animateCamera(
+        CameraUpdate.newLatLngZoom(LatLng(matching.first.lat, matching.first.lng), 15.5),
+      );
+      return;
+    }
+    var south = matching.first.lat;
+    var north = matching.first.lat;
+    var west = matching.first.lng;
+    var east = matching.first.lng;
+    for (final p in matching) {
+      south = min(south, p.lat);
+      north = max(north, p.lat);
+      west = min(west, p.lng);
+      east = max(east, p.lng);
+    }
+    if ((north - south).abs() < 0.001 && (east - west).abs() < 0.001) {
+      await _controller?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(south, west), 15.5));
+    } else {
+      await _controller?.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(southwest: LatLng(south, west), northeast: LatLng(north, east)),
+          left: 48,
+          right: 48,
+          top: 140,
+          bottom: 140,
+        ),
+      );
+    }
+  }
 
   Future<void> _openFilterSheet() async {
+    final allPins = await widget.db.getAllActivePins();
+    if (!mounted) return;
+    final availableDistricts = <String>{
+      ...kKhonKaenCoreDistricts,
+      ...allPins.map((p) => p.district.trim()).where((d) => d.isNotEmpty),
+    }.toList()
+      ..sort();
+    final availableAssignees = allPins
+        .map((p) => p.assignee.trim())
+        .where((a) => a.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
-          final hasFilter = _selectedVisitStatus != null || _selectedZone != null;
+          final hasFilter = _hasActiveFilter;
+          final availableSubdistricts = allPins
+              .where((p) =>
+                  _selectedDistrict == null || p.district.trim() == _selectedDistrict)
+              .map((p) => p.subdistrict.trim())
+              .where((s) => s.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort();
+
+          Future<void> applyAdmin() async {
+            await _loader?.setAdminFilters(
+              district: _selectedDistrict,
+              subdistrict: _selectedSubdistrict,
+              assignee: _selectedAssignee,
+            );
+          }
+
           return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.tune, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        'ตัวกรองหมุดบนแผนที่',
-                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                      ),
-                      const Spacer(),
-                      if (hasFilter)
-                        TextButton(
-                          onPressed: () async {
-                            setSheetState(() {});
-                            setState(() {
-                              _selectedVisitStatus = null;
-                              _selectedZone = null;
-                            });
-                            await _loader?.setVisitStatusFilter(null);
-                            await _loader?.setZoneFilter(null);
-                          },
-                          child: const Text('ล้างตัวกรอง'),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.82,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.tune, size: 20),
+                        const SizedBox(width: 8),
+                        Text(
+                          'ตัวกรองหมุดบนแผนที่',
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text('สถานะการเยี่ยม', style: Theme.of(ctx).textTheme.labelLarge),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('ทั้งหมด'),
-                        selected: _selectedVisitStatus == null,
-                        onSelected: (_) async {
-                          await _setVisitStatusFilter(null);
-                          setSheetState(() {});
-                        },
+                        const Spacer(),
+                        if (hasFilter)
+                          TextButton(
+                            onPressed: () async {
+                              setState(() {
+                                _selectedVisitStatus = null;
+                                _selectedZone = null;
+                                _selectedDistrict = null;
+                                _selectedSubdistrict = null;
+                                _selectedAssignee = null;
+                              });
+                              setSheetState(() {});
+                              await _loader?.setVisitStatusFilter(null);
+                              await _loader?.setZoneFilter(null);
+                              await applyAdmin();
+                            },
+                            child: const Text('ล้างตัวกรอง'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text('สถานะการเยี่ยม', style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('ทั้งหมด'),
+                          selected: _selectedVisitStatus == null,
+                          onSelected: (_) async {
+                            await _setVisitStatusFilter(null);
+                            setSheetState(() {});
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('รอเยี่ยม'),
+                          selected: _selectedVisitStatus == 'PENDING_VISIT',
+                          onSelected: (_) async {
+                            await _setVisitStatusFilter('PENDING_VISIT');
+                            setSheetState(() {});
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('เยี่ยมแล้ว'),
+                          selected: _selectedVisitStatus == 'VISITED',
+                          onSelected: (_) async {
+                            await _setVisitStatusFilter('VISITED');
+                            setSheetState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text('อำเภอ', style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('ทุกอำเภอ'),
+                          visualDensity: VisualDensity.compact,
+                          selected: _selectedDistrict == null,
+                          onSelected: (_) async {
+                            setState(() {
+                              _selectedDistrict = null;
+                              _selectedSubdistrict = null;
+                            });
+                            setSheetState(() {});
+                            await applyAdmin();
+                          },
+                        ),
+                        ...availableDistricts.map(
+                          (d) => ChoiceChip(
+                            label: Text('อ.$d'),
+                            visualDensity: VisualDensity.compact,
+                            selected: _selectedDistrict == d,
+                            onSelected: (_) async {
+                              setState(() {
+                                _selectedDistrict = d;
+                                _selectedSubdistrict = null;
+                              });
+                              setSheetState(() {});
+                              await applyAdmin();
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (availableSubdistricts.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        _selectedDistrict != null ? 'ตำบล (อ.$_selectedDistrict)' : 'ตำบล',
+                        style: Theme.of(ctx).textTheme.labelLarge,
                       ),
-                      ChoiceChip(
-                        label: const Text('รอเยี่ยม'),
-                        selected: _selectedVisitStatus == 'PENDING_VISIT',
-                        onSelected: (_) async {
-                          await _setVisitStatusFilter('PENDING_VISIT');
-                          setSheetState(() {});
-                        },
-                      ),
-                      ChoiceChip(
-                        label: const Text('เยี่ยมแล้ว'),
-                        selected: _selectedVisitStatus == 'VISITED',
-                        onSelected: (_) async {
-                          await _setVisitStatusFilter('VISITED');
-                          setSheetState(() {});
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text('โซนพื้นที่ (Z01–Z23)', style: Theme.of(ctx).textTheme.labelLarge),
-                  const SizedBox(height: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
-                    child: SingleChildScrollView(
-                      child: Wrap(
+                      const SizedBox(height: 6),
+                      Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: [
                           ChoiceChip(
-                            label: const Text('ทุกโซน'),
+                            label: const Text('ทุกตำบล'),
                             visualDensity: VisualDensity.compact,
-                            selected: _selectedZone == null,
+                            selected: _selectedSubdistrict == null,
                             onSelected: (_) async {
-                              setState(() => _selectedZone = null);
-                              await _loader?.setZoneFilter(null);
+                              setState(() => _selectedSubdistrict = null);
                               setSheetState(() {});
+                              await applyAdmin();
                             },
                           ),
-                          ...kZoneCodes.map(
-                            (z) => ChoiceChip(
-                              label: Text(z),
+                          ...availableSubdistricts.map(
+                            (s) => ChoiceChip(
+                              label: Text('ต.$s'),
                               visualDensity: VisualDensity.compact,
-                              selected: _selectedZone == z,
+                              selected: _selectedSubdistrict == s,
                               onSelected: (_) async {
-                                setState(() => _selectedZone = z);
-                                await _loader?.setZoneFilter(z);
+                                setState(() => _selectedSubdistrict = s);
                                 setSheetState(() {});
+                                await applyAdmin();
                               },
                             ),
                           ),
                         ],
                       ),
+                    ],
+                    if (availableAssignees.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text('ผู้รับผิดชอบ / ทีม', style: Theme.of(ctx).textTheme.labelLarge),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('ทุกคน'),
+                            visualDensity: VisualDensity.compact,
+                            selected: _selectedAssignee == null,
+                            onSelected: (_) async {
+                              setState(() => _selectedAssignee = null);
+                              setSheetState(() {});
+                              await applyAdmin();
+                            },
+                          ),
+                          ...availableAssignees.map(
+                            (a) => ChoiceChip(
+                              label: Text(a),
+                              visualDensity: VisualDensity.compact,
+                              selected: _selectedAssignee == a,
+                              onSelected: (_) async {
+                                setState(() => _selectedAssignee = a);
+                                setSheetState(() {});
+                                await applyAdmin();
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Text('โซนพื้นที่ (Z01–Z23)', style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('ทุกโซน'),
+                          visualDensity: VisualDensity.compact,
+                          selected: _selectedZone == null,
+                          onSelected: (_) async {
+                            setState(() => _selectedZone = null);
+                            await _loader?.setZoneFilter(null);
+                            setSheetState(() {});
+                          },
+                        ),
+                        ...kZoneCodes.map(
+                          (z) => ChoiceChip(
+                            label: Text(z),
+                            visualDensity: VisualDensity.compact,
+                            selected: _selectedZone == z,
+                            onSelected: (_) async {
+                              setState(() => _selectedZone = z);
+                              await _loader?.setZoneFilter(z);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                    if (hasFilter) ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            await _zoomToFilteredPins(allPins);
+                          },
+                          icon: const Icon(Icons.center_focus_strong, size: 18),
+                          label: const Text('ซูมไปยังหมุดที่กรองไว้'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           );
@@ -1318,6 +1713,8 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _showPinBottomSheet(String pinId) async {
     final pin = await widget.db.getPinById(pinId);
     if (pin == null || !mounted) return;
+    final visitLogs = await widget.db.getVisitLogsForPin(pinId);
+    if (!mounted) return;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1336,6 +1733,15 @@ class _MapScreenState extends State<MapScreen> {
                       style: Theme.of(ctx).textTheme.titleLarge,
                     ),
                   ),
+                  IconButton.filledTonal(
+                    tooltip: 'แชร์ QR ออฟไลน์',
+                    icon: const Icon(Icons.qr_code_2),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      QrShareSheet.showShare(context, db: widget.db, pins: [pin]);
+                    },
+                  ),
+                  const SizedBox(width: 6),
                   IconButton.filledTonal(
                     tooltip: 'แก้ไขหมุด',
                     icon: const Icon(Icons.edit_outlined),
@@ -1363,6 +1769,7 @@ class _MapScreenState extends State<MapScreen> {
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
+                runSpacing: 4,
                 children: [
                   Chip(
                     visualDensity: VisualDensity.compact,
@@ -1372,6 +1779,18 @@ class _MapScreenState extends State<MapScreen> {
                     visualDensity: VisualDensity.compact,
                     label: Text(pin.syncStatus == 'SYNCED' ? 'ซิงก์แล้ว' : pin.syncStatus),
                   ),
+                  if (pin.assignee.isNotEmpty)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.badge_outlined, size: 15),
+                      label: Text(pin.assignee),
+                    ),
+                  if (visitLogs.isNotEmpty)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.history, size: 15),
+                      label: Text('ประวัติ ${visitLogs.length} รอบ'),
+                    ),
                 ],
               ),
               if (pin.photoPath != null &&
@@ -1606,7 +2025,9 @@ class _MapScreenState extends State<MapScreen> {
                                 Text(
                                   nav.arrived
                                       ? 'ถึงปลายทางแล้ว!'
-                                      : nav.formattedDistanceToNext,
+                                      : nav.isRerouting
+                                          ? 'กำลังคำนวณเส้นทางใหม่...'
+                                          : nav.formattedDistanceToNext,
                                   style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
                                         color: Colors.white,
                                         fontWeight: FontWeight.bold,
@@ -1782,13 +2203,28 @@ class _MapScreenState extends State<MapScreen> {
                       const SizedBox(width: 8),
                       _mapQuickPill(
                         icon: Icons.route_outlined,
-                        label: 'หลายหลัง',
-                        selected: _activeMultiStops != null,
+                        label: 'ภารกิจ',
+                        selected: _missionQueue.isNotEmpty || _activeMultiStops != null,
                         onTap: _openMultiStopPlanner,
+                      ),
+                      const SizedBox(width: 8),
+                      _mapQuickPill(
+                        icon: _tripLogService.isRecording
+                            ? Icons.stop_circle
+                            : Icons.fiber_manual_record,
+                        label: _tripLogService.isRecording
+                            ? 'หยุด ${_tripDistanceKm.toStringAsFixed(1)} กม.'
+                            : 'บันทึกทาง',
+                        selected: _tripLogService.isRecording,
+                        onTap: _toggleTripRecording,
                       ),
                     ],
                   ),
                 ),
+                if (_missionQueue.isNotEmpty && _missionIndex < _missionQueue.length && !_crosshairMode) ...[
+                  const SizedBox(height: 8),
+                  _buildDailyMissionCard(_missionQueue[_missionIndex]),
+                ],
                 if (_nearbyPendingPin != null && !_crosshairMode) ...[
                   const SizedBox(height: 8),
                   Material(
@@ -2260,6 +2696,118 @@ class _MapScreenState extends State<MapScreen> {
             Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 2),
             Text(label, style: const TextStyle(fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDailyMissionCard(HousePin pin) {
+    final addr = [
+      'บ้านเลขที่ ${pin.houseNo}',
+      if (pin.moo.isNotEmpty) 'ม.${pin.moo}',
+      if (pin.subdistrict.isNotEmpty) 'ต.${pin.subdistrict}',
+    ].join(' ');
+    return Material(
+      elevation: 4,
+      borderRadius: BorderRadius.circular(14),
+      color: Colors.teal.shade50,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.assignment_turned_in_outlined, size: 18, color: Colors.teal.shade800),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'ภารกิจ (${_missionIndex + 1}/${_missionQueue.length}): $addr',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: Colors.teal.shade900,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'ปิดโหมดภารกิจ',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(Icons.close, size: 18, color: Colors.teal.shade900),
+                  onPressed: () => setState(() {
+                    _missionQueue = const [];
+                    _missionIndex = 0;
+                  }),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => _handleMissionCheckIn('VISITED'),
+                    icon: const Icon(Icons.check, size: 15),
+                    label: const Text('เยี่ยมแล้ว', style: TextStyle(fontSize: 12)),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green.shade700,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _handleMissionCheckIn('NOT_HOME'),
+                    icon: const Icon(Icons.person_off_outlined, size: 15),
+                    label: const Text('ไม่พบตัว', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: _handleMissionPhoto,
+                    icon: const Icon(Icons.camera_alt_outlined, size: 15),
+                    label: const Text('ถ่ายรูป', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _navigateDirectlyTo(
+                      toLat: pin.lat,
+                      toLng: pin.lng,
+                      label: addr,
+                    ),
+                    icon: const Icon(Icons.navigation_outlined, size: 15),
+                    label: const Text('นำทาง', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton(
+                    onPressed: () => _advanceMissionStop(),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    ),
+                    child: const Text('ข้าม →', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),

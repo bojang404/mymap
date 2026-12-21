@@ -14,6 +14,7 @@ import 'core/db/app_database.dart';
 import 'core/io/google_maps_io_service.dart';
 import 'core/io/pin_export_service.dart';
 import 'core/io/pin_import_service.dart';
+import 'core/io/qr_pin_codec.dart';
 import 'core/io/share_intent_service.dart';
 import 'core/map/map_pack_manager.dart';
 import 'core/map/place_landmark_seeder.dart';
@@ -185,6 +186,20 @@ class _HomeShellState extends State<HomeShell> {
         setState(() => _packVersion++);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('บันทึกหมุดจากพิกัดที่แชร์แล้ว')),
+        );
+      }
+    } else if (payload.kind == SharePayloadKind.rawText &&
+        payload.rawText != null &&
+        QrPinCodec.isMyMapQrPayload(payload.rawText!)) {
+      final count = await QrPinCodec.importPayloadIntoDb(widget.db, payload.rawText!);
+      if (mounted) {
+        if (count > 0) setState(() => _packVersion++);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              count > 0 ? 'นำเข้าพิกัดจาก QR สำเร็จ $count หลัง' : 'พิกัดจาก QR มีอยู่ในเครื่องแล้ว',
+            ),
+          ),
         );
       }
     }

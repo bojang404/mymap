@@ -122,6 +122,14 @@ class $HousePinsTable extends HousePins
   late final GeneratedColumn<String> photoDriveId = GeneratedColumn<String>(
       'photo_drive_id', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _assigneeMeta =
+      const VerificationMeta('assignee');
+  @override
+  late final GeneratedColumn<String> assignee = GeneratedColumn<String>(
+      'assignee', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   static const VerificationMeta _syncStatusMeta =
       const VerificationMeta('syncStatus');
   @override
@@ -161,6 +169,7 @@ class $HousePinsTable extends HousePins
         note,
         photoPath,
         photoDriveId,
+        assignee,
         syncStatus,
         deletedAt,
         updatedAt
@@ -260,6 +269,10 @@ class $HousePinsTable extends HousePins
           photoDriveId.isAcceptableOrUnknown(
               data['photo_drive_id']!, _photoDriveIdMeta));
     }
+    if (data.containsKey('assignee')) {
+      context.handle(_assigneeMeta,
+          assignee.isAcceptableOrUnknown(data['assignee']!, _assigneeMeta));
+    }
     if (data.containsKey('sync_status')) {
       context.handle(
           _syncStatusMeta,
@@ -319,6 +332,8 @@ class $HousePinsTable extends HousePins
           .read(DriftSqlType.string, data['${effectivePrefix}photo_path']),
       photoDriveId: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}photo_drive_id']),
+      assignee: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}assignee'])!,
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
       deletedAt: attachedDatabase.typeMapping
@@ -352,6 +367,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
   final String note;
   final String? photoPath;
   final String? photoDriveId;
+  final String assignee;
   final String syncStatus;
   final DateTime? deletedAt;
   final DateTime updatedAt;
@@ -373,6 +389,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       required this.note,
       this.photoPath,
       this.photoDriveId,
+      required this.assignee,
       required this.syncStatus,
       this.deletedAt,
       required this.updatedAt});
@@ -406,6 +423,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
     if (!nullToAbsent || photoDriveId != null) {
       map['photo_drive_id'] = Variable<String>(photoDriveId);
     }
+    map['assignee'] = Variable<String>(assignee);
     map['sync_status'] = Variable<String>(syncStatus);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<DateTime>(deletedAt);
@@ -443,6 +461,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       photoDriveId: photoDriveId == null && nullToAbsent
           ? const Value.absent()
           : Value(photoDriveId),
+      assignee: Value(assignee),
       syncStatus: Value(syncStatus),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
@@ -472,6 +491,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       note: serializer.fromJson<String>(json['note']),
       photoPath: serializer.fromJson<String?>(json['photoPath']),
       photoDriveId: serializer.fromJson<String?>(json['photoDriveId']),
+      assignee: serializer.fromJson<String>(json['assignee']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -498,6 +518,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       'note': serializer.toJson<String>(note),
       'photoPath': serializer.toJson<String?>(photoPath),
       'photoDriveId': serializer.toJson<String?>(photoDriveId),
+      'assignee': serializer.toJson<String>(assignee),
       'syncStatus': serializer.toJson<String>(syncStatus),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -522,6 +543,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           String? note,
           Value<String?> photoPath = const Value.absent(),
           Value<String?> photoDriveId = const Value.absent(),
+          String? assignee,
           String? syncStatus,
           Value<DateTime?> deletedAt = const Value.absent(),
           DateTime? updatedAt}) =>
@@ -544,6 +566,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
         photoPath: photoPath.present ? photoPath.value : this.photoPath,
         photoDriveId:
             photoDriveId.present ? photoDriveId.value : this.photoDriveId,
+        assignee: assignee ?? this.assignee,
         syncStatus: syncStatus ?? this.syncStatus,
         deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
         updatedAt: updatedAt ?? this.updatedAt,
@@ -572,6 +595,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       photoDriveId: data.photoDriveId.present
           ? data.photoDriveId.value
           : this.photoDriveId,
+      assignee: data.assignee.present ? data.assignee.value : this.assignee,
       syncStatus:
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -599,6 +623,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           ..write('note: $note, ')
           ..write('photoPath: $photoPath, ')
           ..write('photoDriveId: $photoDriveId, ')
+          ..write('assignee: $assignee, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('updatedAt: $updatedAt')
@@ -607,27 +632,29 @@ class HousePin extends DataClass implements Insertable<HousePin> {
   }
 
   @override
-  int get hashCode => Object.hash(
-      id,
-      version,
-      houseNo,
-      moo,
-      roadOrSoi,
-      subdistrict,
-      district,
-      province,
-      zoneCode,
-      refCode,
-      lat,
-      lng,
-      gpsAccuracy,
-      visitStatus,
-      note,
-      photoPath,
-      photoDriveId,
-      syncStatus,
-      deletedAt,
-      updatedAt);
+  int get hashCode => Object.hashAll([
+        id,
+        version,
+        houseNo,
+        moo,
+        roadOrSoi,
+        subdistrict,
+        district,
+        province,
+        zoneCode,
+        refCode,
+        lat,
+        lng,
+        gpsAccuracy,
+        visitStatus,
+        note,
+        photoPath,
+        photoDriveId,
+        assignee,
+        syncStatus,
+        deletedAt,
+        updatedAt
+      ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -649,6 +676,7 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           other.note == this.note &&
           other.photoPath == this.photoPath &&
           other.photoDriveId == this.photoDriveId &&
+          other.assignee == this.assignee &&
           other.syncStatus == this.syncStatus &&
           other.deletedAt == this.deletedAt &&
           other.updatedAt == this.updatedAt);
@@ -672,6 +700,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
   final Value<String> note;
   final Value<String?> photoPath;
   final Value<String?> photoDriveId;
+  final Value<String> assignee;
   final Value<String> syncStatus;
   final Value<DateTime?> deletedAt;
   final Value<DateTime> updatedAt;
@@ -694,6 +723,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     this.note = const Value.absent(),
     this.photoPath = const Value.absent(),
     this.photoDriveId = const Value.absent(),
+    this.assignee = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -717,6 +747,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     this.note = const Value.absent(),
     this.photoPath = const Value.absent(),
     this.photoDriveId = const Value.absent(),
+    this.assignee = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.deletedAt = const Value.absent(),
     required DateTime updatedAt,
@@ -744,6 +775,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     Expression<String>? note,
     Expression<String>? photoPath,
     Expression<String>? photoDriveId,
+    Expression<String>? assignee,
     Expression<String>? syncStatus,
     Expression<DateTime>? deletedAt,
     Expression<DateTime>? updatedAt,
@@ -767,6 +799,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       if (note != null) 'note': note,
       if (photoPath != null) 'photo_path': photoPath,
       if (photoDriveId != null) 'photo_drive_id': photoDriveId,
+      if (assignee != null) 'assignee': assignee,
       if (syncStatus != null) 'sync_status': syncStatus,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -792,6 +825,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       Value<String>? note,
       Value<String?>? photoPath,
       Value<String?>? photoDriveId,
+      Value<String>? assignee,
       Value<String>? syncStatus,
       Value<DateTime?>? deletedAt,
       Value<DateTime>? updatedAt,
@@ -814,6 +848,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       note: note ?? this.note,
       photoPath: photoPath ?? this.photoPath,
       photoDriveId: photoDriveId ?? this.photoDriveId,
+      assignee: assignee ?? this.assignee,
       syncStatus: syncStatus ?? this.syncStatus,
       deletedAt: deletedAt ?? this.deletedAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -875,6 +910,9 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     if (photoDriveId.present) {
       map['photo_drive_id'] = Variable<String>(photoDriveId.value);
     }
+    if (assignee.present) {
+      map['assignee'] = Variable<String>(assignee.value);
+    }
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
     }
@@ -910,6 +948,7 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
           ..write('note: $note, ')
           ..write('photoPath: $photoPath, ')
           ..write('photoDriveId: $photoDriveId, ')
+          ..write('assignee: $assignee, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -1448,18 +1487,837 @@ class PlaceLandmarksCompanion extends UpdateCompanion<PlaceLandmark> {
   }
 }
 
+class $VisitLogsTable extends VisitLogs
+    with TableInfo<$VisitLogsTable, VisitLog> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VisitLogsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _pinIdMeta = const VerificationMeta('pinId');
+  @override
+  late final GeneratedColumn<String> pinId = GeneratedColumn<String>(
+      'pin_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _visitStatusMeta =
+      const VerificationMeta('visitStatus');
+  @override
+  late final GeneratedColumn<String> visitStatus = GeneratedColumn<String>(
+      'visit_status', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('VISITED'));
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+      'note', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _photoPathMeta =
+      const VerificationMeta('photoPath');
+  @override
+  late final GeneratedColumn<String> photoPath = GeneratedColumn<String>(
+      'photo_path', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _assigneeMeta =
+      const VerificationMeta('assignee');
+  @override
+  late final GeneratedColumn<String> assignee = GeneratedColumn<String>(
+      'assignee', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _visitedAtMeta =
+      const VerificationMeta('visitedAt');
+  @override
+  late final GeneratedColumn<DateTime> visitedAt = GeneratedColumn<DateTime>(
+      'visited_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, pinId, visitStatus, note, photoPath, assignee, visitedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'visit_logs';
+  @override
+  VerificationContext validateIntegrity(Insertable<VisitLog> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('pin_id')) {
+      context.handle(
+          _pinIdMeta, pinId.isAcceptableOrUnknown(data['pin_id']!, _pinIdMeta));
+    } else if (isInserting) {
+      context.missing(_pinIdMeta);
+    }
+    if (data.containsKey('visit_status')) {
+      context.handle(
+          _visitStatusMeta,
+          visitStatus.isAcceptableOrUnknown(
+              data['visit_status']!, _visitStatusMeta));
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+          _noteMeta, note.isAcceptableOrUnknown(data['note']!, _noteMeta));
+    }
+    if (data.containsKey('photo_path')) {
+      context.handle(_photoPathMeta,
+          photoPath.isAcceptableOrUnknown(data['photo_path']!, _photoPathMeta));
+    }
+    if (data.containsKey('assignee')) {
+      context.handle(_assigneeMeta,
+          assignee.isAcceptableOrUnknown(data['assignee']!, _assigneeMeta));
+    }
+    if (data.containsKey('visited_at')) {
+      context.handle(_visitedAtMeta,
+          visitedAt.isAcceptableOrUnknown(data['visited_at']!, _visitedAtMeta));
+    } else if (isInserting) {
+      context.missing(_visitedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  VisitLog map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VisitLog(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      pinId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}pin_id'])!,
+      visitStatus: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}visit_status'])!,
+      note: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}note'])!,
+      photoPath: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}photo_path']),
+      assignee: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}assignee'])!,
+      visitedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}visited_at'])!,
+    );
+  }
+
+  @override
+  $VisitLogsTable createAlias(String alias) {
+    return $VisitLogsTable(attachedDatabase, alias);
+  }
+}
+
+class VisitLog extends DataClass implements Insertable<VisitLog> {
+  final String id;
+  final String pinId;
+  final String visitStatus;
+  final String note;
+  final String? photoPath;
+  final String assignee;
+  final DateTime visitedAt;
+  const VisitLog(
+      {required this.id,
+      required this.pinId,
+      required this.visitStatus,
+      required this.note,
+      this.photoPath,
+      required this.assignee,
+      required this.visitedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['pin_id'] = Variable<String>(pinId);
+    map['visit_status'] = Variable<String>(visitStatus);
+    map['note'] = Variable<String>(note);
+    if (!nullToAbsent || photoPath != null) {
+      map['photo_path'] = Variable<String>(photoPath);
+    }
+    map['assignee'] = Variable<String>(assignee);
+    map['visited_at'] = Variable<DateTime>(visitedAt);
+    return map;
+  }
+
+  VisitLogsCompanion toCompanion(bool nullToAbsent) {
+    return VisitLogsCompanion(
+      id: Value(id),
+      pinId: Value(pinId),
+      visitStatus: Value(visitStatus),
+      note: Value(note),
+      photoPath: photoPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoPath),
+      assignee: Value(assignee),
+      visitedAt: Value(visitedAt),
+    );
+  }
+
+  factory VisitLog.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VisitLog(
+      id: serializer.fromJson<String>(json['id']),
+      pinId: serializer.fromJson<String>(json['pinId']),
+      visitStatus: serializer.fromJson<String>(json['visitStatus']),
+      note: serializer.fromJson<String>(json['note']),
+      photoPath: serializer.fromJson<String?>(json['photoPath']),
+      assignee: serializer.fromJson<String>(json['assignee']),
+      visitedAt: serializer.fromJson<DateTime>(json['visitedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'pinId': serializer.toJson<String>(pinId),
+      'visitStatus': serializer.toJson<String>(visitStatus),
+      'note': serializer.toJson<String>(note),
+      'photoPath': serializer.toJson<String?>(photoPath),
+      'assignee': serializer.toJson<String>(assignee),
+      'visitedAt': serializer.toJson<DateTime>(visitedAt),
+    };
+  }
+
+  VisitLog copyWith(
+          {String? id,
+          String? pinId,
+          String? visitStatus,
+          String? note,
+          Value<String?> photoPath = const Value.absent(),
+          String? assignee,
+          DateTime? visitedAt}) =>
+      VisitLog(
+        id: id ?? this.id,
+        pinId: pinId ?? this.pinId,
+        visitStatus: visitStatus ?? this.visitStatus,
+        note: note ?? this.note,
+        photoPath: photoPath.present ? photoPath.value : this.photoPath,
+        assignee: assignee ?? this.assignee,
+        visitedAt: visitedAt ?? this.visitedAt,
+      );
+  VisitLog copyWithCompanion(VisitLogsCompanion data) {
+    return VisitLog(
+      id: data.id.present ? data.id.value : this.id,
+      pinId: data.pinId.present ? data.pinId.value : this.pinId,
+      visitStatus:
+          data.visitStatus.present ? data.visitStatus.value : this.visitStatus,
+      note: data.note.present ? data.note.value : this.note,
+      photoPath: data.photoPath.present ? data.photoPath.value : this.photoPath,
+      assignee: data.assignee.present ? data.assignee.value : this.assignee,
+      visitedAt: data.visitedAt.present ? data.visitedAt.value : this.visitedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VisitLog(')
+          ..write('id: $id, ')
+          ..write('pinId: $pinId, ')
+          ..write('visitStatus: $visitStatus, ')
+          ..write('note: $note, ')
+          ..write('photoPath: $photoPath, ')
+          ..write('assignee: $assignee, ')
+          ..write('visitedAt: $visitedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, pinId, visitStatus, note, photoPath, assignee, visitedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VisitLog &&
+          other.id == this.id &&
+          other.pinId == this.pinId &&
+          other.visitStatus == this.visitStatus &&
+          other.note == this.note &&
+          other.photoPath == this.photoPath &&
+          other.assignee == this.assignee &&
+          other.visitedAt == this.visitedAt);
+}
+
+class VisitLogsCompanion extends UpdateCompanion<VisitLog> {
+  final Value<String> id;
+  final Value<String> pinId;
+  final Value<String> visitStatus;
+  final Value<String> note;
+  final Value<String?> photoPath;
+  final Value<String> assignee;
+  final Value<DateTime> visitedAt;
+  final Value<int> rowid;
+  const VisitLogsCompanion({
+    this.id = const Value.absent(),
+    this.pinId = const Value.absent(),
+    this.visitStatus = const Value.absent(),
+    this.note = const Value.absent(),
+    this.photoPath = const Value.absent(),
+    this.assignee = const Value.absent(),
+    this.visitedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VisitLogsCompanion.insert({
+    required String id,
+    required String pinId,
+    this.visitStatus = const Value.absent(),
+    this.note = const Value.absent(),
+    this.photoPath = const Value.absent(),
+    this.assignee = const Value.absent(),
+    required DateTime visitedAt,
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        pinId = Value(pinId),
+        visitedAt = Value(visitedAt);
+  static Insertable<VisitLog> custom({
+    Expression<String>? id,
+    Expression<String>? pinId,
+    Expression<String>? visitStatus,
+    Expression<String>? note,
+    Expression<String>? photoPath,
+    Expression<String>? assignee,
+    Expression<DateTime>? visitedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (pinId != null) 'pin_id': pinId,
+      if (visitStatus != null) 'visit_status': visitStatus,
+      if (note != null) 'note': note,
+      if (photoPath != null) 'photo_path': photoPath,
+      if (assignee != null) 'assignee': assignee,
+      if (visitedAt != null) 'visited_at': visitedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VisitLogsCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? pinId,
+      Value<String>? visitStatus,
+      Value<String>? note,
+      Value<String?>? photoPath,
+      Value<String>? assignee,
+      Value<DateTime>? visitedAt,
+      Value<int>? rowid}) {
+    return VisitLogsCompanion(
+      id: id ?? this.id,
+      pinId: pinId ?? this.pinId,
+      visitStatus: visitStatus ?? this.visitStatus,
+      note: note ?? this.note,
+      photoPath: photoPath ?? this.photoPath,
+      assignee: assignee ?? this.assignee,
+      visitedAt: visitedAt ?? this.visitedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (pinId.present) {
+      map['pin_id'] = Variable<String>(pinId.value);
+    }
+    if (visitStatus.present) {
+      map['visit_status'] = Variable<String>(visitStatus.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (photoPath.present) {
+      map['photo_path'] = Variable<String>(photoPath.value);
+    }
+    if (assignee.present) {
+      map['assignee'] = Variable<String>(assignee.value);
+    }
+    if (visitedAt.present) {
+      map['visited_at'] = Variable<DateTime>(visitedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VisitLogsCompanion(')
+          ..write('id: $id, ')
+          ..write('pinId: $pinId, ')
+          ..write('visitStatus: $visitStatus, ')
+          ..write('note: $note, ')
+          ..write('photoPath: $photoPath, ')
+          ..write('assignee: $assignee, ')
+          ..write('visitedAt: $visitedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TripLogsTable extends TripLogs with TableInfo<$TripLogsTable, TripLog> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TripLogsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+      'title', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _startedAtMeta =
+      const VerificationMeta('startedAt');
+  @override
+  late final GeneratedColumn<DateTime> startedAt = GeneratedColumn<DateTime>(
+      'started_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _endedAtMeta =
+      const VerificationMeta('endedAt');
+  @override
+  late final GeneratedColumn<DateTime> endedAt = GeneratedColumn<DateTime>(
+      'ended_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _distanceKmMeta =
+      const VerificationMeta('distanceKm');
+  @override
+  late final GeneratedColumn<double> distanceKm = GeneratedColumn<double>(
+      'distance_km', aliasedName, false,
+      type: DriftSqlType.double,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0.0));
+  static const VerificationMeta _durationMinutesMeta =
+      const VerificationMeta('durationMinutes');
+  @override
+  late final GeneratedColumn<int> durationMinutes = GeneratedColumn<int>(
+      'duration_minutes', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _pointsJsonMeta =
+      const VerificationMeta('pointsJson');
+  @override
+  late final GeneratedColumn<String> pointsJson = GeneratedColumn<String>(
+      'points_json', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('[]'));
+  static const VerificationMeta _assigneeMeta =
+      const VerificationMeta('assignee');
+  @override
+  late final GeneratedColumn<String> assignee = GeneratedColumn<String>(
+      'assignee', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  @override
+  List<GeneratedColumn> get $columns => [
+        id,
+        title,
+        startedAt,
+        endedAt,
+        distanceKm,
+        durationMinutes,
+        pointsJson,
+        assignee
+      ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'trip_logs';
+  @override
+  VerificationContext validateIntegrity(Insertable<TripLog> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+          _titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('started_at')) {
+      context.handle(_startedAtMeta,
+          startedAt.isAcceptableOrUnknown(data['started_at']!, _startedAtMeta));
+    } else if (isInserting) {
+      context.missing(_startedAtMeta);
+    }
+    if (data.containsKey('ended_at')) {
+      context.handle(_endedAtMeta,
+          endedAt.isAcceptableOrUnknown(data['ended_at']!, _endedAtMeta));
+    }
+    if (data.containsKey('distance_km')) {
+      context.handle(
+          _distanceKmMeta,
+          distanceKm.isAcceptableOrUnknown(
+              data['distance_km']!, _distanceKmMeta));
+    }
+    if (data.containsKey('duration_minutes')) {
+      context.handle(
+          _durationMinutesMeta,
+          durationMinutes.isAcceptableOrUnknown(
+              data['duration_minutes']!, _durationMinutesMeta));
+    }
+    if (data.containsKey('points_json')) {
+      context.handle(
+          _pointsJsonMeta,
+          pointsJson.isAcceptableOrUnknown(
+              data['points_json']!, _pointsJsonMeta));
+    }
+    if (data.containsKey('assignee')) {
+      context.handle(_assigneeMeta,
+          assignee.isAcceptableOrUnknown(data['assignee']!, _assigneeMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TripLog map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TripLog(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      title: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}title'])!,
+      startedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}started_at'])!,
+      endedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}ended_at']),
+      distanceKm: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}distance_km'])!,
+      durationMinutes: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}duration_minutes'])!,
+      pointsJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}points_json'])!,
+      assignee: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}assignee'])!,
+    );
+  }
+
+  @override
+  $TripLogsTable createAlias(String alias) {
+    return $TripLogsTable(attachedDatabase, alias);
+  }
+}
+
+class TripLog extends DataClass implements Insertable<TripLog> {
+  final String id;
+  final String title;
+  final DateTime startedAt;
+  final DateTime? endedAt;
+  final double distanceKm;
+  final int durationMinutes;
+  final String pointsJson;
+  final String assignee;
+  const TripLog(
+      {required this.id,
+      required this.title,
+      required this.startedAt,
+      this.endedAt,
+      required this.distanceKm,
+      required this.durationMinutes,
+      required this.pointsJson,
+      required this.assignee});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['title'] = Variable<String>(title);
+    map['started_at'] = Variable<DateTime>(startedAt);
+    if (!nullToAbsent || endedAt != null) {
+      map['ended_at'] = Variable<DateTime>(endedAt);
+    }
+    map['distance_km'] = Variable<double>(distanceKm);
+    map['duration_minutes'] = Variable<int>(durationMinutes);
+    map['points_json'] = Variable<String>(pointsJson);
+    map['assignee'] = Variable<String>(assignee);
+    return map;
+  }
+
+  TripLogsCompanion toCompanion(bool nullToAbsent) {
+    return TripLogsCompanion(
+      id: Value(id),
+      title: Value(title),
+      startedAt: Value(startedAt),
+      endedAt: endedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endedAt),
+      distanceKm: Value(distanceKm),
+      durationMinutes: Value(durationMinutes),
+      pointsJson: Value(pointsJson),
+      assignee: Value(assignee),
+    );
+  }
+
+  factory TripLog.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TripLog(
+      id: serializer.fromJson<String>(json['id']),
+      title: serializer.fromJson<String>(json['title']),
+      startedAt: serializer.fromJson<DateTime>(json['startedAt']),
+      endedAt: serializer.fromJson<DateTime?>(json['endedAt']),
+      distanceKm: serializer.fromJson<double>(json['distanceKm']),
+      durationMinutes: serializer.fromJson<int>(json['durationMinutes']),
+      pointsJson: serializer.fromJson<String>(json['pointsJson']),
+      assignee: serializer.fromJson<String>(json['assignee']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'title': serializer.toJson<String>(title),
+      'startedAt': serializer.toJson<DateTime>(startedAt),
+      'endedAt': serializer.toJson<DateTime?>(endedAt),
+      'distanceKm': serializer.toJson<double>(distanceKm),
+      'durationMinutes': serializer.toJson<int>(durationMinutes),
+      'pointsJson': serializer.toJson<String>(pointsJson),
+      'assignee': serializer.toJson<String>(assignee),
+    };
+  }
+
+  TripLog copyWith(
+          {String? id,
+          String? title,
+          DateTime? startedAt,
+          Value<DateTime?> endedAt = const Value.absent(),
+          double? distanceKm,
+          int? durationMinutes,
+          String? pointsJson,
+          String? assignee}) =>
+      TripLog(
+        id: id ?? this.id,
+        title: title ?? this.title,
+        startedAt: startedAt ?? this.startedAt,
+        endedAt: endedAt.present ? endedAt.value : this.endedAt,
+        distanceKm: distanceKm ?? this.distanceKm,
+        durationMinutes: durationMinutes ?? this.durationMinutes,
+        pointsJson: pointsJson ?? this.pointsJson,
+        assignee: assignee ?? this.assignee,
+      );
+  TripLog copyWithCompanion(TripLogsCompanion data) {
+    return TripLog(
+      id: data.id.present ? data.id.value : this.id,
+      title: data.title.present ? data.title.value : this.title,
+      startedAt: data.startedAt.present ? data.startedAt.value : this.startedAt,
+      endedAt: data.endedAt.present ? data.endedAt.value : this.endedAt,
+      distanceKm:
+          data.distanceKm.present ? data.distanceKm.value : this.distanceKm,
+      durationMinutes: data.durationMinutes.present
+          ? data.durationMinutes.value
+          : this.durationMinutes,
+      pointsJson:
+          data.pointsJson.present ? data.pointsJson.value : this.pointsJson,
+      assignee: data.assignee.present ? data.assignee.value : this.assignee,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TripLog(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('endedAt: $endedAt, ')
+          ..write('distanceKm: $distanceKm, ')
+          ..write('durationMinutes: $durationMinutes, ')
+          ..write('pointsJson: $pointsJson, ')
+          ..write('assignee: $assignee')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, title, startedAt, endedAt, distanceKm,
+      durationMinutes, pointsJson, assignee);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TripLog &&
+          other.id == this.id &&
+          other.title == this.title &&
+          other.startedAt == this.startedAt &&
+          other.endedAt == this.endedAt &&
+          other.distanceKm == this.distanceKm &&
+          other.durationMinutes == this.durationMinutes &&
+          other.pointsJson == this.pointsJson &&
+          other.assignee == this.assignee);
+}
+
+class TripLogsCompanion extends UpdateCompanion<TripLog> {
+  final Value<String> id;
+  final Value<String> title;
+  final Value<DateTime> startedAt;
+  final Value<DateTime?> endedAt;
+  final Value<double> distanceKm;
+  final Value<int> durationMinutes;
+  final Value<String> pointsJson;
+  final Value<String> assignee;
+  final Value<int> rowid;
+  const TripLogsCompanion({
+    this.id = const Value.absent(),
+    this.title = const Value.absent(),
+    this.startedAt = const Value.absent(),
+    this.endedAt = const Value.absent(),
+    this.distanceKm = const Value.absent(),
+    this.durationMinutes = const Value.absent(),
+    this.pointsJson = const Value.absent(),
+    this.assignee = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TripLogsCompanion.insert({
+    required String id,
+    required String title,
+    required DateTime startedAt,
+    this.endedAt = const Value.absent(),
+    this.distanceKm = const Value.absent(),
+    this.durationMinutes = const Value.absent(),
+    this.pointsJson = const Value.absent(),
+    this.assignee = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        title = Value(title),
+        startedAt = Value(startedAt);
+  static Insertable<TripLog> custom({
+    Expression<String>? id,
+    Expression<String>? title,
+    Expression<DateTime>? startedAt,
+    Expression<DateTime>? endedAt,
+    Expression<double>? distanceKm,
+    Expression<int>? durationMinutes,
+    Expression<String>? pointsJson,
+    Expression<String>? assignee,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (title != null) 'title': title,
+      if (startedAt != null) 'started_at': startedAt,
+      if (endedAt != null) 'ended_at': endedAt,
+      if (distanceKm != null) 'distance_km': distanceKm,
+      if (durationMinutes != null) 'duration_minutes': durationMinutes,
+      if (pointsJson != null) 'points_json': pointsJson,
+      if (assignee != null) 'assignee': assignee,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TripLogsCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? title,
+      Value<DateTime>? startedAt,
+      Value<DateTime?>? endedAt,
+      Value<double>? distanceKm,
+      Value<int>? durationMinutes,
+      Value<String>? pointsJson,
+      Value<String>? assignee,
+      Value<int>? rowid}) {
+    return TripLogsCompanion(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      startedAt: startedAt ?? this.startedAt,
+      endedAt: endedAt ?? this.endedAt,
+      distanceKm: distanceKm ?? this.distanceKm,
+      durationMinutes: durationMinutes ?? this.durationMinutes,
+      pointsJson: pointsJson ?? this.pointsJson,
+      assignee: assignee ?? this.assignee,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (startedAt.present) {
+      map['started_at'] = Variable<DateTime>(startedAt.value);
+    }
+    if (endedAt.present) {
+      map['ended_at'] = Variable<DateTime>(endedAt.value);
+    }
+    if (distanceKm.present) {
+      map['distance_km'] = Variable<double>(distanceKm.value);
+    }
+    if (durationMinutes.present) {
+      map['duration_minutes'] = Variable<int>(durationMinutes.value);
+    }
+    if (pointsJson.present) {
+      map['points_json'] = Variable<String>(pointsJson.value);
+    }
+    if (assignee.present) {
+      map['assignee'] = Variable<String>(assignee.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TripLogsCompanion(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('startedAt: $startedAt, ')
+          ..write('endedAt: $endedAt, ')
+          ..write('distanceKm: $distanceKm, ')
+          ..write('durationMinutes: $durationMinutes, ')
+          ..write('pointsJson: $pointsJson, ')
+          ..write('assignee: $assignee, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $HousePinsTable housePins = $HousePinsTable(this);
   late final $SyncMetaTable syncMeta = $SyncMetaTable(this);
   late final $PlaceLandmarksTable placeLandmarks = $PlaceLandmarksTable(this);
+  late final $VisitLogsTable visitLogs = $VisitLogsTable(this);
+  late final $TripLogsTable tripLogs = $TripLogsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [housePins, syncMeta, placeLandmarks];
+      [housePins, syncMeta, placeLandmarks, visitLogs, tripLogs];
 }
 
 typedef $$HousePinsTableCreateCompanionBuilder = HousePinsCompanion Function({
@@ -1480,6 +2338,7 @@ typedef $$HousePinsTableCreateCompanionBuilder = HousePinsCompanion Function({
   Value<String> note,
   Value<String?> photoPath,
   Value<String?> photoDriveId,
+  Value<String> assignee,
   Value<String> syncStatus,
   Value<DateTime?> deletedAt,
   required DateTime updatedAt,
@@ -1503,6 +2362,7 @@ typedef $$HousePinsTableUpdateCompanionBuilder = HousePinsCompanion Function({
   Value<String> note,
   Value<String?> photoPath,
   Value<String?> photoDriveId,
+  Value<String> assignee,
   Value<String> syncStatus,
   Value<DateTime?> deletedAt,
   Value<DateTime> updatedAt,
@@ -1568,6 +2428,9 @@ class $$HousePinsTableFilterComposer
 
   ColumnFilters<String> get photoDriveId => $composableBuilder(
       column: $table.photoDriveId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
@@ -1640,6 +2503,9 @@ class $$HousePinsTableOrderingComposer
       column: $table.photoDriveId,
       builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
 
@@ -1710,6 +2576,9 @@ class $$HousePinsTableAnnotationComposer
   GeneratedColumn<String> get photoDriveId => $composableBuilder(
       column: $table.photoDriveId, builder: (column) => column);
 
+  GeneratedColumn<String> get assignee =>
+      $composableBuilder(column: $table.assignee, builder: (column) => column);
+
   GeneratedColumn<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => column);
 
@@ -1760,6 +2629,7 @@ class $$HousePinsTableTableManager extends RootTableManager<
             Value<String> note = const Value.absent(),
             Value<String?> photoPath = const Value.absent(),
             Value<String?> photoDriveId = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -1783,6 +2653,7 @@ class $$HousePinsTableTableManager extends RootTableManager<
             note: note,
             photoPath: photoPath,
             photoDriveId: photoDriveId,
+            assignee: assignee,
             syncStatus: syncStatus,
             deletedAt: deletedAt,
             updatedAt: updatedAt,
@@ -1806,6 +2677,7 @@ class $$HousePinsTableTableManager extends RootTableManager<
             Value<String> note = const Value.absent(),
             Value<String?> photoPath = const Value.absent(),
             Value<String?> photoDriveId = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             required DateTime updatedAt,
@@ -1829,6 +2701,7 @@ class $$HousePinsTableTableManager extends RootTableManager<
             note: note,
             photoPath: photoPath,
             photoDriveId: photoDriveId,
+            assignee: assignee,
             syncStatus: syncStatus,
             deletedAt: deletedAt,
             updatedAt: updatedAt,
@@ -2174,6 +3047,421 @@ typedef $$PlaceLandmarksTableProcessedTableManager = ProcessedTableManager<
     ),
     PlaceLandmark,
     PrefetchHooks Function()>;
+typedef $$VisitLogsTableCreateCompanionBuilder = VisitLogsCompanion Function({
+  required String id,
+  required String pinId,
+  Value<String> visitStatus,
+  Value<String> note,
+  Value<String?> photoPath,
+  Value<String> assignee,
+  required DateTime visitedAt,
+  Value<int> rowid,
+});
+typedef $$VisitLogsTableUpdateCompanionBuilder = VisitLogsCompanion Function({
+  Value<String> id,
+  Value<String> pinId,
+  Value<String> visitStatus,
+  Value<String> note,
+  Value<String?> photoPath,
+  Value<String> assignee,
+  Value<DateTime> visitedAt,
+  Value<int> rowid,
+});
+
+class $$VisitLogsTableFilterComposer
+    extends Composer<_$AppDatabase, $VisitLogsTable> {
+  $$VisitLogsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get pinId => $composableBuilder(
+      column: $table.pinId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get visitStatus => $composableBuilder(
+      column: $table.visitStatus, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get note => $composableBuilder(
+      column: $table.note, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get photoPath => $composableBuilder(
+      column: $table.photoPath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get visitedAt => $composableBuilder(
+      column: $table.visitedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$VisitLogsTableOrderingComposer
+    extends Composer<_$AppDatabase, $VisitLogsTable> {
+  $$VisitLogsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get pinId => $composableBuilder(
+      column: $table.pinId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get visitStatus => $composableBuilder(
+      column: $table.visitStatus, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get note => $composableBuilder(
+      column: $table.note, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get photoPath => $composableBuilder(
+      column: $table.photoPath, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get visitedAt => $composableBuilder(
+      column: $table.visitedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$VisitLogsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $VisitLogsTable> {
+  $$VisitLogsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get pinId =>
+      $composableBuilder(column: $table.pinId, builder: (column) => column);
+
+  GeneratedColumn<String> get visitStatus => $composableBuilder(
+      column: $table.visitStatus, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<String> get photoPath =>
+      $composableBuilder(column: $table.photoPath, builder: (column) => column);
+
+  GeneratedColumn<String> get assignee =>
+      $composableBuilder(column: $table.assignee, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get visitedAt =>
+      $composableBuilder(column: $table.visitedAt, builder: (column) => column);
+}
+
+class $$VisitLogsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $VisitLogsTable,
+    VisitLog,
+    $$VisitLogsTableFilterComposer,
+    $$VisitLogsTableOrderingComposer,
+    $$VisitLogsTableAnnotationComposer,
+    $$VisitLogsTableCreateCompanionBuilder,
+    $$VisitLogsTableUpdateCompanionBuilder,
+    (VisitLog, BaseReferences<_$AppDatabase, $VisitLogsTable, VisitLog>),
+    VisitLog,
+    PrefetchHooks Function()> {
+  $$VisitLogsTableTableManager(_$AppDatabase db, $VisitLogsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VisitLogsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VisitLogsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VisitLogsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> pinId = const Value.absent(),
+            Value<String> visitStatus = const Value.absent(),
+            Value<String> note = const Value.absent(),
+            Value<String?> photoPath = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
+            Value<DateTime> visitedAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              VisitLogsCompanion(
+            id: id,
+            pinId: pinId,
+            visitStatus: visitStatus,
+            note: note,
+            photoPath: photoPath,
+            assignee: assignee,
+            visitedAt: visitedAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String pinId,
+            Value<String> visitStatus = const Value.absent(),
+            Value<String> note = const Value.absent(),
+            Value<String?> photoPath = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
+            required DateTime visitedAt,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              VisitLogsCompanion.insert(
+            id: id,
+            pinId: pinId,
+            visitStatus: visitStatus,
+            note: note,
+            photoPath: photoPath,
+            assignee: assignee,
+            visitedAt: visitedAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$VisitLogsTable, VisitLog>(table),
+                    BaseReferences<_$AppDatabase, $VisitLogsTable, VisitLog>(
+                        db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$VisitLogsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $VisitLogsTable,
+    VisitLog,
+    $$VisitLogsTableFilterComposer,
+    $$VisitLogsTableOrderingComposer,
+    $$VisitLogsTableAnnotationComposer,
+    $$VisitLogsTableCreateCompanionBuilder,
+    $$VisitLogsTableUpdateCompanionBuilder,
+    (VisitLog, BaseReferences<_$AppDatabase, $VisitLogsTable, VisitLog>),
+    VisitLog,
+    PrefetchHooks Function()>;
+typedef $$TripLogsTableCreateCompanionBuilder = TripLogsCompanion Function({
+  required String id,
+  required String title,
+  required DateTime startedAt,
+  Value<DateTime?> endedAt,
+  Value<double> distanceKm,
+  Value<int> durationMinutes,
+  Value<String> pointsJson,
+  Value<String> assignee,
+  Value<int> rowid,
+});
+typedef $$TripLogsTableUpdateCompanionBuilder = TripLogsCompanion Function({
+  Value<String> id,
+  Value<String> title,
+  Value<DateTime> startedAt,
+  Value<DateTime?> endedAt,
+  Value<double> distanceKm,
+  Value<int> durationMinutes,
+  Value<String> pointsJson,
+  Value<String> assignee,
+  Value<int> rowid,
+});
+
+class $$TripLogsTableFilterComposer
+    extends Composer<_$AppDatabase, $TripLogsTable> {
+  $$TripLogsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get startedAt => $composableBuilder(
+      column: $table.startedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get endedAt => $composableBuilder(
+      column: $table.endedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get distanceKm => $composableBuilder(
+      column: $table.distanceKm, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get durationMinutes => $composableBuilder(
+      column: $table.durationMinutes,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get pointsJson => $composableBuilder(
+      column: $table.pointsJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnFilters(column));
+}
+
+class $$TripLogsTableOrderingComposer
+    extends Composer<_$AppDatabase, $TripLogsTable> {
+  $$TripLogsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get title => $composableBuilder(
+      column: $table.title, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get startedAt => $composableBuilder(
+      column: $table.startedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get endedAt => $composableBuilder(
+      column: $table.endedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get distanceKm => $composableBuilder(
+      column: $table.distanceKm, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get durationMinutes => $composableBuilder(
+      column: $table.durationMinutes,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get pointsJson => $composableBuilder(
+      column: $table.pointsJson, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get assignee => $composableBuilder(
+      column: $table.assignee, builder: (column) => ColumnOrderings(column));
+}
+
+class $$TripLogsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TripLogsTable> {
+  $$TripLogsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get startedAt =>
+      $composableBuilder(column: $table.startedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get endedAt =>
+      $composableBuilder(column: $table.endedAt, builder: (column) => column);
+
+  GeneratedColumn<double> get distanceKm => $composableBuilder(
+      column: $table.distanceKm, builder: (column) => column);
+
+  GeneratedColumn<int> get durationMinutes => $composableBuilder(
+      column: $table.durationMinutes, builder: (column) => column);
+
+  GeneratedColumn<String> get pointsJson => $composableBuilder(
+      column: $table.pointsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get assignee =>
+      $composableBuilder(column: $table.assignee, builder: (column) => column);
+}
+
+class $$TripLogsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $TripLogsTable,
+    TripLog,
+    $$TripLogsTableFilterComposer,
+    $$TripLogsTableOrderingComposer,
+    $$TripLogsTableAnnotationComposer,
+    $$TripLogsTableCreateCompanionBuilder,
+    $$TripLogsTableUpdateCompanionBuilder,
+    (TripLog, BaseReferences<_$AppDatabase, $TripLogsTable, TripLog>),
+    TripLog,
+    PrefetchHooks Function()> {
+  $$TripLogsTableTableManager(_$AppDatabase db, $TripLogsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TripLogsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TripLogsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TripLogsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> title = const Value.absent(),
+            Value<DateTime> startedAt = const Value.absent(),
+            Value<DateTime?> endedAt = const Value.absent(),
+            Value<double> distanceKm = const Value.absent(),
+            Value<int> durationMinutes = const Value.absent(),
+            Value<String> pointsJson = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              TripLogsCompanion(
+            id: id,
+            title: title,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            distanceKm: distanceKm,
+            durationMinutes: durationMinutes,
+            pointsJson: pointsJson,
+            assignee: assignee,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String title,
+            required DateTime startedAt,
+            Value<DateTime?> endedAt = const Value.absent(),
+            Value<double> distanceKm = const Value.absent(),
+            Value<int> durationMinutes = const Value.absent(),
+            Value<String> pointsJson = const Value.absent(),
+            Value<String> assignee = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              TripLogsCompanion.insert(
+            id: id,
+            title: title,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            distanceKm: distanceKm,
+            durationMinutes: durationMinutes,
+            pointsJson: pointsJson,
+            assignee: assignee,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable<$TripLogsTable, TripLog>(table),
+                    BaseReferences<_$AppDatabase, $TripLogsTable, TripLog>(
+                        db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$TripLogsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $TripLogsTable,
+    TripLog,
+    $$TripLogsTableFilterComposer,
+    $$TripLogsTableOrderingComposer,
+    $$TripLogsTableAnnotationComposer,
+    $$TripLogsTableCreateCompanionBuilder,
+    $$TripLogsTableUpdateCompanionBuilder,
+    (TripLog, BaseReferences<_$AppDatabase, $TripLogsTable, TripLog>),
+    TripLog,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2184,4 +3472,8 @@ class $AppDatabaseManager {
       $$SyncMetaTableTableManager(_db, _db.syncMeta);
   $$PlaceLandmarksTableTableManager get placeLandmarks =>
       $$PlaceLandmarksTableTableManager(_db, _db.placeLandmarks);
+  $$VisitLogsTableTableManager get visitLogs =>
+      $$VisitLogsTableTableManager(_db, _db.visitLogs);
+  $$TripLogsTableTableManager get tripLogs =>
+      $$TripLogsTableTableManager(_db, _db.tripLogs);
 }

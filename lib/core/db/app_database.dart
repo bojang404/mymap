@@ -27,6 +27,7 @@ class HousePins extends Table {
   TextColumn get note => text().withDefault(const Constant(''))();
   TextColumn get photoPath => text().nullable()();
   TextColumn get photoDriveId => text().nullable()();
+  TextColumn get assignee => text().withDefault(const Constant(''))();
   TextColumn get syncStatus => text().withDefault(const Constant('PENDING'))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
   DateTimeColumn get updatedAt => dateTime()();
@@ -57,12 +58,41 @@ class PlaceLandmarks extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [HousePins, SyncMeta, PlaceLandmarks])
+/// Multi-visit history timeline per house pin (supports multiple photos & revisits).
+class VisitLogs extends Table {
+  TextColumn get id => text()();
+  TextColumn get pinId => text()();
+  TextColumn get visitStatus => text().withDefault(const Constant('VISITED'))();
+  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get photoPath => text().nullable()();
+  TextColumn get assignee => text().withDefault(const Constant(''))();
+  DateTimeColumn get visitedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Recorded field-trip breadcrumb tracks for GPX/KML export & mileage reporting.
+class TripLogs extends Table {
+  TextColumn get id => text()();
+  TextColumn get title => text()();
+  DateTimeColumn get startedAt => dateTime()();
+  DateTimeColumn get endedAt => dateTime().nullable()();
+  RealColumn get distanceKm => real().withDefault(const Constant(0.0))();
+  IntColumn get durationMinutes => integer().withDefault(const Constant(0))();
+  TextColumn get pointsJson => text().withDefault(const Constant('[]'))();
+  TextColumn get assignee => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [HousePins, SyncMeta, PlaceLandmarks, VisitLogs, TripLogs])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -114,6 +144,15 @@ class AppDatabase extends _$AppDatabase {
             await customStatement('''
               CREATE INDEX IF NOT EXISTS idx_place_landmarks_lat_lng
               ON place_landmarks(lat, lng);
+            ''');
+          }
+          if (from < 4) {
+            await m.addColumn(housePins, housePins.assignee);
+            await m.createTable(visitLogs);
+            await m.createTable(tripLogs);
+            await customStatement('''
+              CREATE INDEX IF NOT EXISTS idx_visit_logs_pin_time
+              ON visit_logs(pin_id, visited_at DESC);
             ''');
           }
         },
@@ -219,6 +258,9 @@ class AppDatabase extends _$AppDatabase {
     required double east,
     String? zoneCode,
     String? visitStatus,
+    String? district,
+    String? subdistrict,
+    String? assignee,
     int limit = LowRamConfig.maxViewportPins,
   }) {
     final query = select(housePins)
@@ -231,6 +273,15 @@ class AppDatabase extends _$AppDatabase {
         }
         if (visitStatus != null && visitStatus.isNotEmpty) {
           expr = expr & t.visitStatus.equals(visitStatus);
+        }
+        if (district != null && district.isNotEmpty) {
+          expr = expr & t.district.equals(district);
+        }
+        if (subdistrict != null && subdistrict.isNotEmpty) {
+          expr = expr & t.subdistrict.equals(subdistrict);
+        }
+        if (assignee != null && assignee.isNotEmpty) {
+          expr = expr & t.assignee.equals(assignee);
         }
         return expr;
       })
@@ -491,6 +542,48 @@ class AppDatabase extends _$AppDatabase {
       district: district,
       distanceMeters: actualMeters,
     );
+  }
+
+  // ---- Visit Logs (Multi-visit timeline & multi-photo per house pin) ----
+
+  Future<List<VisitLog>> getVisitLogsForPin(String pinId) {
+    return (select(visitLogs)
+          ..where((t) => t.pinId.equals(pinId))
+          ..orderBy([(t) => OrderingTerm.desc(t.visitedAt)]))
+        .get();
+  }
+
+  Stream<List<VisitLog>> watchVisitLogsForPin(String pinId) {
+    return (select(visitLogs)
+          ..where((t) => t.pinId.equals(pinId))
+          ..orderBy([(t) => OrderingTerm.desc(t.visitedAt)]))
+        .watch();
+  }
+
+  Future<void> insertVisitLog(VisitLogsCompanion entry) {
+    return into(visitLogs).insertOnConflictUpdate(entry);
+  }
+
+  Future<void> deleteVisitLog(String id) {
+    return (delete(visitLogs)..where((t) => t.id.equals(id))).go();
+  }
+
+  // ---- Trip Logs (Field-trip GPS breadcrumb recordings) ----
+
+  Future<List<TripLog>> getAllTripLogs() {
+    return (select(tripLogs)..orderBy([(t) => OrderingTerm.desc(t.startedAt)])).get();
+  }
+
+  Stream<List<TripLog>> watchTripLogs() {
+    return (select(tripLogs)..orderBy([(t) => OrderingTerm.desc(t.startedAt)])).watch();
+  }
+
+  Future<void> upsertTripLog(TripLogsCompanion entry) {
+    return into(tripLogs).insertOnConflictUpdate(entry);
+  }
+
+  Future<void> deleteTripLog(String id) {
+    return (delete(tripLogs)..where((t) => t.id.equals(id))).go();
   }
 
   static double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {

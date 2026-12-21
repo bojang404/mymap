@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/app_preferences.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/camera_photo_service.dart';
+import '../../core/io/pdf_report_service.dart';
 import '../../core/io/pin_import_service.dart';
+import 'qr_share_sheet.dart';
 
 const List<String> kQuickFieldNotes = [
   'บ้านปิด',
@@ -194,6 +197,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
   late final TextEditingController _subdistrictCtrl;
   late final TextEditingController _districtCtrl;
   late final TextEditingController _refCodeCtrl;
+  late final TextEditingController _assigneeCtrl;
   late final TextEditingController _noteCtrl;
   late final TextEditingController _latCtrl;
   late final TextEditingController _lngCtrl;
@@ -204,6 +208,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
   double? _gpsAccuracy;
   String? _photoPath;
   String? _guessedHint;
+  bool _watermarkEnabled = AppPreferences.photoWatermarkEnabled;
   bool _locating = false;
   bool _pickingPhoto = false;
   bool _saving = false;
@@ -224,6 +229,9 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     _subdistrictCtrl = TextEditingController(text: p?.subdistrict ?? widget.initialSubdistrict ?? '');
     _districtCtrl = TextEditingController(text: p?.district ?? widget.initialDistrict ?? '');
     _refCodeCtrl = TextEditingController(text: p?.refCode ?? '');
+    _assigneeCtrl = TextEditingController(
+      text: p != null ? p.assignee : AppPreferences.defaultAssignee,
+    );
     _noteCtrl = TextEditingController(text: p?.note ?? widget.initialNote ?? '');
 
     final lat = p?.lat ?? widget.initialLat;
@@ -275,6 +283,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     _subdistrictCtrl.dispose();
     _districtCtrl.dispose();
     _refCodeCtrl.dispose();
+    _assigneeCtrl.dispose();
     _noteCtrl.dispose();
     _latCtrl.dispose();
     _lngCtrl.dispose();
@@ -340,11 +349,34 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
           _lngCtrl.text = result.lng!.toStringAsFixed(6);
         });
         await _autoGuessAddress(result.lat!, result.lng!, overwriteEmptyOnly: false);
+      }
+
+      if (_watermarkEnabled) {
+        final wmLat = result.lat ?? double.tryParse(_latCtrl.text.trim());
+        final wmLng = result.lng ?? double.tryParse(_lngCtrl.text.trim());
+        final lines = CameraPhotoService.formatWatermarkLines(
+          houseNo: _houseNoCtrl.text.trim(),
+          moo: _mooCtrl.text.trim(),
+          subdistrict: _subdistrictCtrl.text.trim(),
+          lat: wmLat,
+          lng: wmLng,
+        );
+        await _photoService.stampWatermark(result.savedPath, lines);
+        // Evict image cache so Flutter renders the freshly watermarked JPEG immediately
+        await FileImage(File(result.savedPath)).evict();
+        if (mounted) setState(() {});
+      }
+
+      if (result.hasGps) {
         _showSnack(
-          'ดึงพิกัด GPS จากภาพสำเร็จ (${result.lat!.toStringAsFixed(5)}, ${result.lng!.toStringAsFixed(5)})',
+          'ดึงพิกัด GPS จากภาพสำเร็จ${_watermarkEnabled ? ' และประทับลายน้ำแล้ว' : ''}',
         );
       } else {
-        _showSnack(fromCamera ? 'บันทึกรูปหน้าบ้านแล้ว' : 'แนบรูปแล้ว (ภาพนี้ไม่มีข้อมูลพิกัด EXIF GPS)');
+        _showSnack(
+          fromCamera
+              ? 'บันทึกรูปหน้าบ้าน${_watermarkEnabled ? 'พร้อมลายน้ำ (วัน-พิกัด-บ้านเลขที่)' : ''}แล้ว'
+              : 'แนบรูปแล้ว${_watermarkEnabled ? ' (ประทับลายน้ำแล้ว)' : ''}',
+        );
       }
     } finally {
       if (mounted) setState(() => _pickingPhoto = false);
@@ -415,6 +447,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
           photoDriveId: Value(
             _photoPath == existing?.photoPath ? existing?.photoDriveId : null,
           ),
+          assignee: Value(_assigneeCtrl.text.trim()),
           syncStatus: const Value('PENDING'),
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now().toUtc()),
@@ -517,6 +550,17 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
+                  if (isEdit) ...[
+                    IconButton(
+                      tooltip: 'แชร์ QR ออฟไลน์',
+                      icon: const Icon(Icons.qr_code_2, color: Colors.teal),
+                      onPressed: () => QrShareSheet.showShare(
+                        context,
+                        db: widget.db,
+                        pins: [widget.existingPin!],
+                      ),
+                    ),
+                  ],
                   if (isEdit)
                     IconButton(
                       tooltip: 'ลบหมุด',
@@ -712,6 +756,17 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                     .toList(growable: false),
               ),
               const SizedBox(height: 8),
+              TextFormField(
+                controller: _assigneeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'ผู้รับผิดชอบ / ทีม',
+                  hintText: 'เช่น ทีม A, จนท.สมชาย',
+                  prefixIcon: Icon(Icons.badge_outlined, size: 18),
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
@@ -763,8 +818,21 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                 ],
               ),
               const SizedBox(height: 10),
-              Text('รูปถ่ายหน้าบ้าน / ดึงพิกัดจากภาพ', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'รูปถ่ายหน้าบ้าน / ลายน้ำวัน-พิกัด-บ้านเลขที่',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                  ),
+                  Switch(
+                    value: _watermarkEnabled,
+                    onChanged: (v) => setState(() => _watermarkEnabled = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
@@ -814,6 +882,10 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                   ],
                 ),
               ],
+              if (isEdit) ...[
+                const SizedBox(height: 12),
+                _buildVisitTimelineSection(widget.existingPin!),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -837,5 +909,217 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
         ),
       ),
     );
+  }
+
+  Widget _buildVisitTimelineSection(HousePin pin) {
+    return StreamBuilder<List<VisitLog>>(
+      stream: widget.db.watchVisitLogsForPin(pin.id),
+      builder: (context, snapshot) {
+        final logs = snapshot.data ?? const <VisitLog>[];
+        return Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.history, size: 18, color: Colors.teal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'ประวัติการเยี่ยม (${logs.length} ครั้ง)',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _openAddVisitLogDialog(pin),
+                    icon: const Icon(Icons.add_circle_outline, size: 17),
+                    label: const Text('บันทึกรอบใหม่', style: TextStyle(fontSize: 12.5)),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  ),
+                ],
+              ),
+              if (logs.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'ยังไม่มีประวัติการเยี่ยมหลายรอบ กด "บันทึกรอบใหม่" เพื่อเก็บประวัติพร้อมรูปถ่ายเพิ่มเติม',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                )
+              else
+                ...logs.map((log) {
+                  final statusLabel = switch (log.visitStatus) {
+                    'VISITED' => 'เยี่ยมแล้ว',
+                    'NOT_HOME' => 'ไม่พบตัว',
+                    _ => 'รอเยี่ยม',
+                  };
+                  final statusColor = switch (log.visitStatus) {
+                    'VISITED' => Colors.green.shade700,
+                    'NOT_HOME' => Colors.orange.shade800,
+                    _ => Colors.blue.shade700,
+                  };
+                  final dateStr = PdfReportService.formatThaiBuddhistDate(log.visitedAt);
+                  final hasPhoto = log.photoPath != null &&
+                      log.photoPath!.isNotEmpty &&
+                      File(log.photoPath!).existsSync();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: statusColor.withAlpha(28),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'วันที่ $dateStr${log.assignee.isNotEmpty ? ' • ${log.assignee}' : ''}',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                              if (log.note.isNotEmpty)
+                                Text(log.note, style: const TextStyle(fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        if (hasPhoto)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.file(
+                              File(log.photoPath!),
+                              width: 46,
+                              height: 46,
+                              fit: BoxFit.cover,
+                              cacheWidth: 160,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openAddVisitLogDialog(HousePin pin) async {
+    var status = 'VISITED';
+    final noteCtrl = TextEditingController();
+    String? logPhotoPath;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('บันทึกการเยี่ยมรอบใหม่'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'VISITED', label: Text('เยี่ยมแล้ว')),
+                    ButtonSegment(value: 'NOT_HOME', label: Text('ไม่พบตัว')),
+                  ],
+                  selected: {status},
+                  onSelectionChanged: (s) => setDlgState(() => status = s.first),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'บันทึกเพิ่มเติม',
+                    hintText: 'เช่น พบเจ้าบ้าน / ฝากเอกสารไว้',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await _photoService.takePhoto();
+                    if (res == null) return;
+                    if (_watermarkEnabled) {
+                      final lines = CameraPhotoService.formatWatermarkLines(
+                        houseNo: _houseNoCtrl.text.trim(),
+                        moo: _mooCtrl.text.trim(),
+                        subdistrict: _subdistrictCtrl.text.trim(),
+                        lat: res.lat ?? double.tryParse(_latCtrl.text.trim()) ?? pin.lat,
+                        lng: res.lng ?? double.tryParse(_lngCtrl.text.trim()) ?? pin.lng,
+                      );
+                      await _photoService.stampWatermark(res.savedPath, lines);
+                    }
+                    setDlgState(() => logPhotoPath = res.savedPath);
+                  },
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: Text(logPhotoPath == null ? 'ถ่ายรูปประกอบรอบนี้' : 'ถ่ายรูปใหม่แล้ว (เปลี่ยนรูป)'),
+                ),
+                if (logPhotoPath != null && File(logPhotoPath!).existsSync()) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(
+                      File(logPhotoPath!),
+                      height: 90,
+                      fit: BoxFit.cover,
+                      cacheWidth: 400,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('ยกเลิก')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('บันทึก')),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await widget.db.insertVisitLog(
+        VisitLogsCompanion.insert(
+          id: const Uuid().v4(),
+          pinId: pin.id,
+          visitStatus: Value(status),
+          note: Value(noteCtrl.text.trim()),
+          photoPath: Value(logPhotoPath),
+          assignee: Value(_assigneeCtrl.text.trim()),
+          visitedAt: DateTime.now().toUtc(),
+        ),
+      );
+      if (status == 'VISITED' && mounted) {
+        setState(() => _visitStatus = 'VISITED');
+      }
+      if (logPhotoPath != null && _photoPath == null && mounted) {
+        setState(() => _photoPath = logPhotoPath);
+      }
+      _showSnack('บันทึกประวัติการเยี่ยมรอบใหม่แล้ว');
+    }
+    noteCtrl.dispose();
   }
 }

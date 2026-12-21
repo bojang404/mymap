@@ -52,10 +52,16 @@ class ViewportPinLoader {
   int _loadSeq = 0;
   String? _zoneFilter;
   String? _visitStatusFilter;
+  String? _districtFilter;
+  String? _subdistrictFilter;
+  String? _assigneeFilter;
   bool _showPois = true;
 
   String? get zoneFilter => _zoneFilter;
   String? get visitStatusFilter => _visitStatusFilter;
+  String? get districtFilter => _districtFilter;
+  String? get subdistrictFilter => _subdistrictFilter;
+  String? get assigneeFilter => _assigneeFilter;
   bool get showPois => _showPois;
 
   /// Registers the clustered GeoJSON source and its MapLibre layers.
@@ -310,6 +316,19 @@ class ViewportPinLoader {
     }
   }
 
+  Future<void> setAdminFilters({
+    String? district,
+    String? subdistrict,
+    String? assignee,
+  }) async {
+    _districtFilter = (district == null || district.isEmpty) ? null : district;
+    _subdistrictFilter = (subdistrict == null || subdistrict.isEmpty) ? null : subdistrict;
+    _assigneeFilter = (assignee == null || assignee.isEmpty) ? null : assignee;
+    if (_initialized) {
+      await refreshNow();
+    }
+  }
+
   /// Debounced trigger to invoke from `MapLibreMap.onCameraIdle`.
   void onCameraIdle() {
     if (_disposed || !_initialized) return;
@@ -341,6 +360,9 @@ class ViewportPinLoader {
       east: east,
       zoneCode: _zoneFilter,
       visitStatus: _visitStatusFilter,
+      district: _districtFilter,
+      subdistrict: _subdistrictFilter,
+      assignee: _assigneeFilter,
       limit: effectiveLimit + 1,
     );
     if (_disposed || seq != _loadSeq) return;

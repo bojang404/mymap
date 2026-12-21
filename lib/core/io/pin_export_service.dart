@@ -61,6 +61,7 @@ class PinExportService {
           'ต.${pin.subdistrict} อ.${pin.district} จ.${pin.province}',
         if (pin.zoneCode != null && pin.zoneCode!.isNotEmpty) 'โซน: ${pin.zoneCode}',
         'สถานะ: $statusTh',
+        if (pin.assignee.isNotEmpty) 'ผู้รับผิดชอบ: ${pin.assignee}',
         if (pin.refCode != null && pin.refCode!.isNotEmpty) 'รหัสอ้างอิง: ${pin.refCode}',
         if (pin.note.isNotEmpty) 'หมายเหตุ: ${pin.note}',
       ];
@@ -83,6 +84,7 @@ ${dataTag('district', pin.district)}
 ${dataTag('province', pin.province)}
 ${dataTag('zone_code', pin.zoneCode ?? '')}
 ${dataTag('visit_status', pin.visitStatus)}
+${dataTag('assignee', pin.assignee)}
 ${dataTag('ref_code', pin.refCode ?? '')}
 ${dataTag('note', pin.note)}
       </ExtendedData>
@@ -123,7 +125,7 @@ $placemarks
     final buf = StringBuffer()
       ..writeln(
         'house_no,moo,soi,road,road_or_soi,subdistrict,district,province,'
-        'zone_code,visit_status,ref_code,note,lat,lng,google_maps_url,sync_status,updated_at',
+        'zone_code,visit_status,assignee,ref_code,note,lat,lng,google_maps_url,sync_status,updated_at',
       );
 
     for (final pin in pins) {
@@ -139,6 +141,7 @@ $placemarks
         esc(pin.province),
         esc(pin.zoneCode),
         esc(pin.visitStatus),
+        esc(pin.assignee),
         esc(pin.refCode),
         esc(pin.note),
         pin.lat.toStringAsFixed(6),
@@ -180,6 +183,7 @@ $placemarks
             'province': pin.province,
             'zone_code': pin.zoneCode ?? '',
             'visit_status': pin.visitStatus,
+            'assignee': pin.assignee,
             'ref_code': pin.refCode ?? '',
             'note': pin.note,
             'google_maps_url': googleMapsUrl(pin.lat, pin.lng),

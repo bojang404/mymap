@@ -3,7 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/io/pdf_report_service.dart';
 import '../../core/update/app_update_service.dart';
+import '../pins/qr_share_sheet.dart';
+import '../routing/trip_history_sheet.dart';
 
 /// Field summary dashboard showing visit progress, sync queue health,
 /// per-district progress bars, and quick access to import/export/sync tools.
@@ -54,6 +57,19 @@ class SummaryTab extends StatelessWidget {
           );
         }
         final districtEntries = byDistrict.entries.toList()
+          ..sort((a, b) => b.value.total.compareTo(a.value.total));
+
+        final byAssignee = <String, ({int total, int visited})>{};
+        for (final p in pins) {
+          final key = p.assignee.trim();
+          if (key.isEmpty) continue;
+          final cur = byAssignee[key] ?? (total: 0, visited: 0);
+          byAssignee[key] = (
+            total: cur.total + 1,
+            visited: cur.visited + (p.visitStatus == 'VISITED' ? 1 : 0),
+          );
+        }
+        final assigneeEntries = byAssignee.entries.toList()
           ..sort((a, b) => b.value.total.compareTo(a.value.total));
 
         return ListView(
@@ -138,11 +154,68 @@ class SummaryTab extends StatelessWidget {
               }),
             ],
             const SizedBox(height: 16),
+            if (assigneeEntries.isNotEmpty) ...[
+              Text('สรุปแยกตามผู้รับผิดชอบ / ทีม', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 8),
+              ...assigneeEntries.map((e) {
+                final pct = e.value.total == 0 ? 0.0 : e.value.visited / e.value.total;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text('${e.value.visited}/${e.value.total} หลัง'),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: pct,
+                          minHeight: 6,
+                          color: Colors.teal,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 12),
+            ],
             Text('เครื่องมือภาคสนาม', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
             Card(
               child: Column(
                 children: [
+                  ListTile(
+                    leading: const Icon(Icons.picture_as_pdf_outlined, color: Colors.redAccent),
+                    title: const Text('สร้างรายงาน PDF ลงพื้นที่ (1 ปุ่ม)'),
+                    subtitle: const Text('สรุปตารางบ้านเลขที่ + รูปถ่ายลายน้ำ ส่งเข้า LINE/พิมพ์ได้ทันที'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _exportPdfReport(context, pins),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.qr_code_2, color: Colors.teal),
+                    title: const Text('แชร์ / รับพิกัดออฟไลน์ (QR Code)'),
+                    subtitle: const Text('ส่งต่อหมุดให้เพื่อนร่วมทีมไม่ต้องใช้เน็ต (สูงสุด 10 หลัง/QR)'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _openQrMenu(context, pins),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.route_outlined, color: Colors.indigo),
+                    title: const Text('ประวัติเส้นทางวิ่ง (Trip Log / GPX)'),
+                    subtitle: const Text('ดูระยะทางรวมแต่ละวันและส่งออกไฟล์ GPX'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => TripHistorySheet.show(context, db: db),
+                  ),
+                  const Divider(height: 1),
                   ListTile(
                     leading: syncing
                         ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
@@ -250,6 +323,114 @@ class SummaryTab extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _exportPdfReport(BuildContext context, List<HousePin> allPins) async {
+    if (allPins.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ยังไม่มีหมุดบ้านสำหรับสร้างรายงาน PDF')),
+      );
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('เลือกรายการในรายงาน PDF'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'ALL'),
+            child: Text('ทั้งหมด (${allPins.length} หลัง)'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'VISITED'),
+            child: Text(
+              'เฉพาะที่เยี่ยมแล้ว (${allPins.where((p) => p.visitStatus == 'VISITED').length} หลัง)',
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'PENDING_VISIT'),
+            child: Text(
+              'เฉพาะที่รอเยี่ยม (${allPins.where((p) => p.visitStatus == 'PENDING_VISIT').length} หลัง)',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    final filtered = switch (choice) {
+      'VISITED' => allPins.where((p) => p.visitStatus == 'VISITED').toList(),
+      'PENDING_VISIT' => allPins.where((p) => p.visitStatus == 'PENDING_VISIT').toList(),
+      _ => allPins,
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('กำลังสร้างไฟล์รายงาน PDF ภาษาไทย...')),
+    );
+    try {
+      final ok = await const PdfReportService().generateAndShare(
+        pins: filtered,
+        title: 'รายงานผลการลงพื้นที่ — MyMap',
+      );
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ไม่สามารถสร้างไฟล์ PDF ได้')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('สร้างรายงาน PDF ไม่สำเร็จ: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openQrMenu(BuildContext context, List<HousePin> pins) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('แชร์ / รับพิกัดออฟไลน์ผ่าน QR'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'SHARE'),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.qr_code_2, color: Colors.teal),
+              title: Text('สร้าง QR แชร์หมุด (สูงสุด 10 หลังล่าสุด)'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'IMPORT'),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.qr_code_scanner, color: Colors.indigo),
+              title: Text('รับพิกัดจากโค้ด QR ของเพื่อน'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    if (choice == 'SHARE') {
+      if (pins.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ยังไม่มีหมุดสำหรับสร้าง QR')),
+        );
+        return;
+      }
+      final sorted = [...pins]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      await QrShareSheet.showShare(context, db: db, pins: sorted.take(10).toList());
+    } else {
+      final count = await QrShareSheet.showImport(context, db: db);
+      if (count != null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              count > 0 ? 'นำเข้าพิกัดจาก QR สำเร็จ $count หลัง' : 'พิกัดทั้งหมดมีอยู่ในเครื่องแล้ว',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _checkForUpdates(BuildContext context) async {

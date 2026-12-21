@@ -10,17 +10,21 @@ import '../../core/routing/route_service.dart';
 
 typedef NavSpeechCallback = Future<void> Function(String text);
 typedef NavPositionCallback = void Function(double lat, double lng, double heading);
+typedef NavOffRouteCallback = Future<void> Function(double lat, double lng);
 
-/// Lightweight in-app Turn-by-Turn navigation controller using OSRM steps,
-/// real-time GPS stream, and Android offline Thai TTS (`flutter_tts`).
+/// Lightweight in-app Turn-by-Turn navigation controller using OSRM/Offline steps,
+/// real-time GPS stream, automatic off-route rerouting, and Android offline Thai TTS.
 class InAppNavController extends ChangeNotifier {
   InAppNavController({
-    required this.route,
+    required RouteEstimate route,
     required this.destinationLabel,
     this.onPositionUpdated,
+    this.onOffRoute,
+    this.offRouteThresholdMeters = 55.0,
     NavSpeechCallback? speechOverride,
     bool enableTts = true,
-  })  : _speechOverride = speechOverride,
+  })  : _route = route,
+        _speechOverride = speechOverride,
         _tts = enableTts && speechOverride == null ? FlutterTts() : null {
     _steps = route.steps;
     _remainingDistanceKm = route.distanceKm;
@@ -30,13 +34,16 @@ class InAppNavController extends ChangeNotifier {
     }
   }
 
-  final RouteEstimate route;
+  RouteEstimate _route;
+  RouteEstimate get route => _route;
   final String destinationLabel;
   final NavPositionCallback? onPositionUpdated;
+  final NavOffRouteCallback? onOffRoute;
+  final double offRouteThresholdMeters;
   final NavSpeechCallback? _speechOverride;
   final FlutterTts? _tts;
 
-  late final List<RouteStep> _steps;
+  late List<RouteStep> _steps;
   final Set<String> _spokenKeys = {};
   StreamSubscription<Position>? _gpsSub;
 
@@ -47,6 +54,11 @@ class InAppNavController extends ChangeNotifier {
   bool _voiceEnabled = true;
   bool _arrived = false;
   bool _started = false;
+  int _consecutiveOffRouteCount = 0;
+  bool _rerouting = false;
+  DateTime? _lastRerouteAt;
+
+  bool get isRerouting => _rerouting;
 
   int get currentStepIndex => _currentStepIndex;
   RouteStep? get currentStep =>
@@ -108,6 +120,52 @@ class InAppNavController extends ChangeNotifier {
       _tts?.stop();
     }
     notifyListeners();
+  }
+
+  /// Hot-swaps the active route after Auto-Reroute without interrupting the GPS stream.
+  void updateRoute(RouteEstimate newRoute) {
+    _route = newRoute;
+    _steps = newRoute.steps;
+    _spokenKeys.clear();
+    _currentStepIndex = _steps.length > 1 ? 1 : 0;
+    _remainingDistanceKm = newRoute.distanceKm;
+    _remainingMinutes = newRoute.durationMinutes;
+    _consecutiveOffRouteCount = 0;
+    _rerouting = false;
+    notifyListeners();
+  }
+
+  /// Minimum distance in meters from `(lat, lng)` to the polyline segments.
+  static double distanceToPolylineMeters(
+    double lat,
+    double lng,
+    List<(double lat, double lng)> polyline,
+  ) {
+    if (polyline.isEmpty) return 0;
+    if (polyline.length == 1) {
+      return RouteService.haversineKm(lat, lng, polyline.first.$1, polyline.first.$2) * 1000.0;
+    }
+    double best = double.infinity;
+    final cosLat = cos(lat * pi / 180.0);
+    for (var i = 0; i < polyline.length - 1; i++) {
+      final a = polyline[i];
+      final b = polyline[i + 1];
+      final ax = a.$2 * cosLat;
+      final ay = a.$1;
+      final bx = b.$2 * cosLat;
+      final by = b.$1;
+      final px = lng * cosLat;
+      final py = lat;
+      final dx = bx - ax;
+      final dy = by - ay;
+      final lenSq = dx * dx + dy * dy;
+      final t = lenSq <= 1e-12 ? 0.0 : (((px - ax) * dx + (py - ay) * dy) / lenSq).clamp(0.0, 1.0);
+      final projLat = a.$1 + (b.$1 - a.$1) * t;
+      final projLng = a.$2 + (b.$2 - a.$2) * t;
+      final d = RouteService.haversineKm(lat, lng, projLat, projLng) * 1000.0;
+      if (d < best) best = d;
+    }
+    return best;
   }
 
   /// Pure state update driven by GPS stream (directly unit-testable).
@@ -172,8 +230,38 @@ class InAppNavController extends ChangeNotifier {
       );
     }
 
+    // Detect off-route deviation (> threshold for 2 consecutive GPS updates, 15s cooldown).
+    if (onOffRoute != null && !_rerouting && _route.polyline.length >= 2) {
+      final distFromRoute = distanceToPolylineMeters(lat, lng, _route.polyline);
+      if (distFromRoute > offRouteThresholdMeters) {
+        _consecutiveOffRouteCount++;
+        final now = DateTime.now();
+        final cooldownOk =
+            _lastRerouteAt == null || now.difference(_lastRerouteAt!).inSeconds >= 15;
+        if (_consecutiveOffRouteCount >= 2 && cooldownOk) {
+          _rerouting = true;
+          _lastRerouteAt = now;
+          _consecutiveOffRouteCount = 0;
+          notifyListeners();
+          unawaited(_triggerReroute(lat, lng));
+        }
+      } else {
+        _consecutiveOffRouteCount = 0;
+      }
+    }
+
     onPositionUpdated?.call(lat, lng, heading);
     notifyListeners();
+  }
+
+  Future<void> _triggerReroute(double lat, double lng) async {
+    await _speakOnce('reroute_${_lastRerouteAt?.millisecondsSinceEpoch}', 'กำลังคำนวณเส้นทางใหม่');
+    try {
+      await onOffRoute?.call(lat, lng);
+    } finally {
+      _rerouting = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _speakOnce(String key, String text) async {

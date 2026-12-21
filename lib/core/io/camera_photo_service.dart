@@ -28,6 +28,50 @@ class CameraPhotoService {
 
   static const MethodChannel channel = MethodChannel('org.phnc.mymap/camera');
 
+  /// Formats watermark text containing ONLY Date (Thai Buddhist Era), GPS Coordinates,
+  /// and House Number — intentionally omitting time as requested.
+  static List<String> formatWatermarkLines({
+    required String houseNo,
+    String moo = '',
+    String subdistrict = '',
+    double? lat,
+    double? lng,
+    DateTime? date,
+  }) {
+    final dt = (date ?? DateTime.now()).toLocal();
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final yyyy = dt.year + 543;
+    final dateStr = 'วันที่ $dd/$mm/$yyyy';
+
+    final houseParts = <String>[
+      if (houseNo.trim().isNotEmpty) 'บ้านเลขที่ ${houseNo.trim()}',
+      if (moo.trim().isNotEmpty) 'ม.${moo.trim()}',
+      if (subdistrict.trim().isNotEmpty) 'ต.${subdistrict.trim()}',
+    ];
+    final line1 = houseParts.isEmpty ? 'MyMap พิกัดลงพื้นที่' : houseParts.join(' ');
+    final coordStr = (lat != null && lng != null)
+        ? 'พิกัด ${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}'
+        : '';
+    final line2 = coordStr.isEmpty ? dateStr : '$dateStr  •  $coordStr';
+    return [line1, line2];
+  }
+
+  Future<bool> stampWatermark(String imagePath, List<String> lines) async {
+    if (imagePath.isEmpty || lines.isEmpty) return false;
+    try {
+      final ok = await channel.invokeMethod<bool>('stampWatermark', {
+        'path': imagePath,
+        'lines': lines,
+      });
+      return ok == true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<PickedPhotoResult?> takePhoto() async {
     try {
       final path = await channel.invokeMethod<String>('takePhoto');

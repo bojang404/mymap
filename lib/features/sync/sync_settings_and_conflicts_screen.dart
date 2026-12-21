@@ -46,6 +46,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   final _urlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
   final _longdoKeyCtrl = TextEditingController();
+  final _assigneeCtrl = TextEditingController();
   final _voiceService = const VoiceSearchService();
   final Map<String, SyncConflict> _conflicts = {};
 
@@ -55,6 +56,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   bool _obscureSyncKey = true;
   bool _obscureLongdoKey = true;
   bool _enablePhotoSync = LowRamConfig.enablePhotoSyncByDefault;
+  bool _photoWatermark = AppPreferences.photoWatermarkEnabled;
   double _proximityMeters = AppPreferences.proximityAlertMeters;
   double _ttsRate = AppPreferences.ttsSpeechRate;
   int _pendingCount = 0;
@@ -76,6 +78,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     _urlCtrl.dispose();
     _apiKeyCtrl.dispose();
     _longdoKeyCtrl.dispose();
+    _assigneeCtrl.dispose();
     super.dispose();
   }
 
@@ -96,6 +99,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     setState(() => _loading = true);
     try {
       await AppPreferences.load(widget.db);
+      _assigneeCtrl.text = AppPreferences.defaultAssignee;
+      _photoWatermark = AppPreferences.photoWatermarkEnabled;
       final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
       final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
       final savedLongdo = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
@@ -446,6 +451,40 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                       children: [
                         Text('การนำทางและงานภาคสนาม', style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 10),
+                        TextField(
+                          controller: _assigneeCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'ชื่อผู้รับผิดชอบเริ่มต้น (ทีม / เจ้าหน้าที่)',
+                            hintText: 'เช่น ทีม A, จนท.สมชาย',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              tooltip: 'บันทึกชื่อผู้รับผิดชอบ',
+                              icon: const Icon(Icons.check, color: Colors.teal),
+                              onPressed: () async {
+                                await AppPreferences.setDefaultAssignee(widget.db, _assigneeCtrl.text);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('บันทึกชื่อผู้รับผิดชอบเริ่มต้นแล้ว')),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          onSubmitted: (v) => AppPreferences.setDefaultAssignee(widget.db, v),
+                        ),
+                        const SizedBox(height: 6),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('ประทับลายน้ำบนภาพถ่าย (วัน-พิกัด-บ้านเลขที่)'),
+                          subtitle: const Text('ใส่เฉพาะวันที่ พิกัด และบ้านเลขที่ (ไม่ใส่เวลา)'),
+                          value: _photoWatermark,
+                          onChanged: (v) async {
+                            await AppPreferences.setPhotoWatermarkEnabled(widget.db, v);
+                            setState(() => _photoWatermark = v);
+                          },
+                        ),
+                        const Divider(height: 16),
                         Text('ระยะเรดาร์เตือนหมุด "รอเยี่ยม"', style: Theme.of(context).textTheme.labelLarge),
                         const SizedBox(height: 6),
                         Wrap(

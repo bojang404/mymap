@@ -41,6 +41,7 @@ void main() {
         lng: 102.5990,
         visitStatus: 'PENDING_VISIT',
         note: '',
+        assignee: '',
         version: 1,
         syncStatus: 'PENDING',
         updatedAt: DateTime.utc(2026, 1, 1),

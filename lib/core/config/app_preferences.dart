@@ -6,12 +6,20 @@ class AppPreferences {
 
   static const String metaProximityMeters = 'pref_proximity_meters';
   static const String metaTtsSpeechRate = 'pref_tts_speech_rate';
+  static const String metaDefaultAssignee = 'pref_default_assignee';
+  static const String metaPhotoWatermark = 'pref_photo_watermark';
 
   /// Proximity radar radius in meters (`0` disables the radar alert).
   static double proximityAlertMeters = 300.0;
 
   /// Thai TTS speech rate (`0.42` = slow, `0.52` = normal, `0.62` = fast).
   static double ttsSpeechRate = 0.52;
+
+  /// Default team/officer name prefilled for new pins, visit logs, and trip logs.
+  static String defaultAssignee = '';
+
+  /// Whether newly captured photos get stamped with Date + GPS + HouseNo watermark (no time).
+  static bool photoWatermarkEnabled = true;
 
   static Future<void> load(AppDatabase db) async {
     final prox = await db.getSyncMeta(metaProximityMeters);
@@ -28,6 +36,11 @@ class AppPreferences {
         ttsSpeechRate = parsed;
       }
     }
+    defaultAssignee = (await db.getSyncMeta(metaDefaultAssignee))?.trim() ?? '';
+    final wm = await db.getSyncMeta(metaPhotoWatermark);
+    if (wm != null) {
+      photoWatermarkEnabled = wm != 'false';
+    }
   }
 
   static Future<void> setProximityAlertMeters(AppDatabase db, double meters) async {
@@ -38,5 +51,15 @@ class AppPreferences {
   static Future<void> setTtsSpeechRate(AppDatabase db, double rate) async {
     ttsSpeechRate = rate;
     await db.setSyncMeta(metaTtsSpeechRate, rate.toStringAsFixed(2));
+  }
+
+  static Future<void> setDefaultAssignee(AppDatabase db, String name) async {
+    defaultAssignee = name.trim();
+    await db.setSyncMeta(metaDefaultAssignee, defaultAssignee);
+  }
+
+  static Future<void> setPhotoWatermarkEnabled(AppDatabase db, bool enabled) async {
+    photoWatermarkEnabled = enabled;
+    await db.setSyncMeta(metaPhotoWatermark, enabled ? 'true' : 'false');
   }
 }
