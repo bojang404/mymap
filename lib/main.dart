@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'core/config/low_ram_config.dart';
 import 'core/db/app_database.dart';
@@ -14,6 +18,10 @@ import 'core/io/share_intent_service.dart';
 import 'core/map/map_pack_manager.dart';
 import 'core/map/place_landmark_seeder.dart';
 import 'core/routing/route_service.dart';
+import 'core/search/longdo_search_service.dart';
+import 'core/search/search_history_service.dart';
+import 'core/search/smart_search_helper.dart';
+import 'core/search/voice_search_service.dart';
 import 'core/sync/sync_service.dart';
 import 'features/dashboard/summary_tab.dart';
 import 'features/import/import_dedup_modal.dart';
@@ -75,12 +83,16 @@ class _HomeShellState extends State<HomeShell> {
   late final MapPackManager _packManager;
   final _mapsIo = GoogleMapsIoService();
   final _routeService = RouteService();
+  final _voiceSearch = const VoiceSearchService();
+  LongdoSearchService _longdoSearch = LongdoSearchService();
+  final _listSearchCtrl = TextEditingController();
   final Map<String, SyncConflict> _cachedConflicts = {};
   final ValueNotifier<MapFocusRequest?> _mapFocusRequest = ValueNotifier(null);
   StreamSubscription<IncomingSharePayload>? _shareSub;
 
   int _tabIndex = 0;
   int _packVersion = 0;
+  int _landmarksVersion = 0;
   bool _syncing = false;
   String _searchQuery = '';
   String? _listStatusFilter; // null, 'PENDING_VISIT', 'VISITED', 'PENDING_SYNC'
@@ -96,15 +108,23 @@ class _HomeShellState extends State<HomeShell> {
     _importService = PinImportService(widget.db);
     _packManager = MapPackManager(widget.db);
     unawaited(_packManager.loadHighRamMode());
+    unawaited(_reloadLongdoService());
     _shareIntentService = ShareIntentService();
     _shareSub = _shareIntentService.stream.listen(_handleIncomingShare);
     unawaited(_shareIntentService.initialize());
-    unawaited(PlaceLandmarkSeeder(widget.db).seedIfEmpty());
+    unawaited(
+      PlaceLandmarkSeeder(widget.db).seedIfEmpty().then((inserted) {
+        if (inserted > 0 && mounted) {
+          setState(() => _landmarksVersion++);
+        }
+      }),
+    );
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _listSearchCtrl.dispose();
     _shareSub?.cancel();
     _shareIntentService.dispose();
     _mapFocusRequest.dispose();
@@ -194,6 +214,49 @@ class _HomeShellState extends State<HomeShell> {
     await _mapsIo.exportKmlAndShare(records, fileName: 'khonkaen_house_pins');
   }
 
+  Future<void> _exportCsv() async {
+    final pins = await widget.db.getAllActivePins();
+    if (!mounted) return;
+    if (pins.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ยังไม่มีหมุดสำหรับส่งออก CSV')),
+      );
+      return;
+    }
+
+    String esc(String? v) {
+      final s = (v ?? '').replaceAll('"', '""');
+      return '"$s"';
+    }
+
+    final buf = StringBuffer()
+      ..writeln('house_no,moo,road_or_soi,subdistrict,district,province,zone_code,visit_status,ref_code,note,lat,lng,sync_status');
+    for (final pin in pins) {
+      buf.writeln([
+        esc(pin.houseNo),
+        esc(pin.moo),
+        esc(pin.roadOrSoi),
+        esc(pin.subdistrict),
+        esc(pin.district),
+        esc(pin.province),
+        esc(pin.zoneCode),
+        esc(pin.visitStatus),
+        esc(pin.refCode),
+        esc(pin.note),
+        pin.lat.toStringAsFixed(6),
+        pin.lng.toStringAsFixed(6),
+        esc(pin.syncStatus),
+      ].join(','));
+    }
+
+    final dir = await getTemporaryDirectory();
+    final file = File(p.join(dir.path, 'mymap_house_pins.csv'));
+    // Prepend UTF-8 BOM (EF BB BF) so Excel on Windows/Mac displays Thai cleanly.
+    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(buf.toString())];
+    await file.writeAsBytes(bytes, flush: true);
+    await Share.shareXFiles([XFile(file.path)], text: 'รายงานหมุดบ้านเลขที่ MyMap (CSV)');
+  }
+
   Future<void> _runQuickSync() async {
     if (_syncing) return;
     final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
@@ -230,6 +293,15 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _reloadLongdoService() async {
+    final saved = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
+    final effective = (saved != null && saved.trim().isNotEmpty) ? saved.trim() : kLongdoApiKey;
+    if (!mounted) return;
+    setState(() {
+      _longdoSearch = LongdoSearchService(apiKey: effective);
+    });
+  }
+
   Future<void> _openSyncSettings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -241,12 +313,29 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
     );
+    await _reloadLongdoService();
   }
 
-  void _flyToLocation(double lat, double lng, {double zoom = 15.0, String? label}) {
+  void _flyToLocation(
+    double lat,
+    double lng, {
+    double zoom = 15.0,
+    String? label,
+    bool startInAppNav = false,
+    String? landmarkId,
+    String? pinId,
+  }) {
     setState(() => _tabIndex = 0);
-    _mapFocusRequest.value = MapFocusRequest(lat: lat, lng: lng, zoom: zoom, label: label);
-    if (label != null && label.isNotEmpty) {
+    _mapFocusRequest.value = MapFocusRequest(
+      lat: lat,
+      lng: lng,
+      zoom: zoom,
+      label: label,
+      startInAppNav: startInAppNav,
+      landmarkId: landmarkId,
+      pinId: pinId,
+    );
+    if (!startInAppNav && label != null && label.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('เลื่อนแผนที่ไปยัง: $label'),
@@ -254,6 +343,81 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     }
+  }
+
+  Future<void> _showNavigationChoiceSheet({
+    required double lat,
+    required double lng,
+    required String label,
+    VoidCallback? onAfterChoose,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'เลือกวิธีนำทาง',
+                style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(sheetCtx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: const Color(0xFF1B5E20),
+                  child: const Icon(Icons.navigation, color: Colors.white, size: 20),
+                ),
+                title: const Text('นำทางในแอป MyMap'),
+                subtitle: const Text('รองรับออฟไลน์ + เสียงนำทางภาษาไทย'),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  onAfterChoose?.call();
+                  _flyToLocation(
+                    lat,
+                    lng,
+                    zoom: 16.0,
+                    label: label,
+                    startInAppNav: true,
+                  );
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: Colors.blue.shade700,
+                  child: const Icon(Icons.map_outlined, color: Colors.white, size: 20),
+                ),
+                title: const Text('นำทางด้วย Google Maps'),
+                subtitle: const Text('เปิดแอป Google Maps เพื่อนำทางทันที'),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _mapsIo.openInGoogleMaps(
+                    lat: lat,
+                    lng: lng,
+                    label: label,
+                    navigationMode: true,
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _onSearchChanged(String value) {
@@ -277,7 +441,7 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  Future<void> _openQuickPlaceSearch() async {
+  Future<void> _openQuickPlaceSearch({bool autoStartVoice = false}) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -285,10 +449,16 @@ class _HomeShellState extends State<HomeShell> {
       builder: (ctx) => _QuickOfflineSearchSheet(
         db: widget.db,
         mapsIo: _mapsIo,
+        voiceSearch: _voiceSearch,
+        longdoSearch: _longdoSearch,
+        autoStartVoice: autoStartVoice,
+        initialRefLat: _userGps?.latitude ?? _mapFocusRequest.value?.lat ?? 15.8167,
+        initialRefLng: _userGps?.longitude ?? _mapFocusRequest.value?.lng ?? 102.5989,
+        initialRefFromGps: _userGps != null,
         onSelectLandmark: (lm) {
           Navigator.of(ctx).pop();
           final zoom = (lm.placeType == 'town' || lm.placeType == 'city') ? 13.5 : 15.5;
-          _flyToLocation(lm.lat, lm.lng, zoom: zoom, label: lm.name);
+          _flyToLocation(lm.lat, lm.lng, zoom: zoom, label: lm.name, landmarkId: lm.id);
         },
         onSelectPin: (pin) {
           Navigator.of(ctx).pop();
@@ -297,7 +467,56 @@ class _HomeShellState extends State<HomeShell> {
             pin.lng,
             zoom: 16.5,
             label: 'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''}',
+            pinId: pin.id,
           );
+        },
+        onSelectHistoryLocation: (entry) {
+          Navigator.of(ctx).pop();
+          if (entry.lat != null && entry.lng != null) {
+            _flyToLocation(
+              entry.lat!,
+              entry.lng!,
+              zoom: entry.zoom ?? 15.5,
+              label: entry.label,
+            );
+          }
+        },
+        onNavigateRequested: (lat, lng, label) {
+          _showNavigationChoiceSheet(
+            lat: lat,
+            lng: lng,
+            label: label,
+            onAfterChoose: () {
+              if (Navigator.of(ctx).canPop()) {
+                Navigator.of(ctx).pop();
+              }
+            },
+          );
+        },
+        onQuickPinFromSearch: (lat, lng, label, address) async {
+          if (Navigator.of(ctx).canPop()) {
+            Navigator.of(ctx).pop();
+          }
+          final prefill = parseThaiAddressPrefill(label, address);
+          final saved = await PinEditorSheet.show(
+            context,
+            db: widget.db,
+            initialLat: lat,
+            initialLng: lng,
+            initialHouseNo: prefill.houseNo,
+            initialMoo: prefill.moo,
+            initialSoi: prefill.soi,
+            initialRoad: prefill.road,
+            initialSubdistrict: prefill.subdistrict,
+            initialDistrict: prefill.district,
+            initialNote: prefill.note,
+          );
+          if (saved == true && mounted) {
+            setState(() => _packVersion++);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('บันทึกหมุด "$label" แล้ว — กดซิงก์เพื่อส่งขึ้นข้อมูลกลาง')),
+            );
+          }
         },
       ),
     );
@@ -353,8 +572,10 @@ class _HomeShellState extends State<HomeShell> {
             db: widget.db,
             packManager: _packManager,
             packVersion: _packVersion,
+            landmarksVersion: _landmarksVersion,
             onOpenPackManager: _openMapPacksScreen,
             onOpenSearch: _openQuickPlaceSearch,
+            onVoiceSearch: () => _openQuickPlaceSearch(autoStartVoice: true),
             onSyncTap: _runQuickSync,
             syncing: _syncing,
             focusRequest: _mapFocusRequest,
@@ -366,6 +587,7 @@ class _HomeShellState extends State<HomeShell> {
             onSyncNow: _runQuickSync,
             onImportFile: _pickAndImportFile,
             onExportKml: _exportKml,
+            onExportCsv: _exportCsv,
             onOpenMapPacks: _openMapPacksScreen,
             onOpenSyncSettings: _openSyncSettings,
           ),
@@ -400,12 +622,32 @@ class _HomeShellState extends State<HomeShell> {
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: TextField(
+            controller: _listSearchCtrl,
             onChanged: _onSearchChanged,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
               hintText: 'ค้นหาบ้านเลขที่, หมู่บ้าน, ตำบล, อำเภอ...',
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
               isDense: true,
+              suffixIcon: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_listSearchCtrl.text.isNotEmpty)
+                    IconButton(
+                      tooltip: 'ล้างคำค้นหา',
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _listSearchCtrl.clear();
+                        _onSearchChanged('');
+                      },
+                    ),
+                  IconButton(
+                    tooltip: 'ค้นหาด้วยเสียง',
+                    icon: const Icon(Icons.mic_none, size: 20),
+                    onPressed: _runListVoiceSearch,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -451,6 +693,25 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ],
     );
+  }
+
+  Future<void> _runListVoiceSearch() async {
+    final res = await _voiceSearch.listen();
+    if (!mounted) return;
+    if (res.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.errorMessage!)),
+      );
+      return;
+    }
+    if (res.hasText) {
+      final spoken = res.text!;
+      _listSearchCtrl.text = spoken;
+      _listSearchCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: spoken.length),
+      );
+      _onSearchChanged(spoken);
+    }
   }
 
   Widget _listFilterChip(String label, String? value) {
@@ -543,10 +804,18 @@ class _HomeShellState extends State<HomeShell> {
                 leading: const Icon(Icons.location_city_outlined),
                 title: Text(lm.name),
                 subtitle: Text('${lm.placeType}${lm.nameEn.isNotEmpty ? ' · ${lm.nameEn}' : ''}'),
-                trailing: const Icon(Icons.near_me_outlined, size: 18),
+                trailing: IconButton(
+                  tooltip: 'เลือกวิธีนำทาง',
+                  icon: const Icon(Icons.navigation_outlined, size: 20),
+                  onPressed: () => _showNavigationChoiceSheet(
+                    lat: lm.lat,
+                    lng: lm.lng,
+                    label: lm.name,
+                  ),
+                ),
                 onTap: () {
                   final zoom = (lm.placeType == 'town' || lm.placeType == 'city') ? 13.5 : 15.5;
-                  _flyToLocation(lm.lat, lm.lng, zoom: zoom, label: lm.name);
+                  _flyToLocation(lm.lat, lm.lng, zoom: zoom, label: lm.name, landmarkId: lm.id);
                 },
               ),
             ),
@@ -647,13 +916,12 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               IconButton(
-                tooltip: 'นำทาง Google Maps',
+                tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
                 icon: const Icon(Icons.navigation_outlined, size: 20),
-                onPressed: () => _mapsIo.openInGoogleMaps(
+                onPressed: () => _showNavigationChoiceSheet(
                   lat: pin.lat,
                   lng: pin.lng,
-                  label: 'บ้านเลขที่ ${pin.houseNo}',
-                  navigationMode: true,
+                  label: 'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''}',
                 ),
               ),
             ],
@@ -668,14 +936,33 @@ class _QuickOfflineSearchSheet extends StatefulWidget {
   const _QuickOfflineSearchSheet({
     required this.db,
     required this.mapsIo,
+    required this.voiceSearch,
+    required this.longdoSearch,
+    required this.initialRefLat,
+    required this.initialRefLng,
+    required this.initialRefFromGps,
     required this.onSelectLandmark,
     required this.onSelectPin,
+    required this.onSelectHistoryLocation,
+    required this.onNavigateRequested,
+    required this.onQuickPinFromSearch,
+    this.autoStartVoice = false,
   });
 
   final AppDatabase db;
   final GoogleMapsIoService mapsIo;
+  final VoiceSearchService voiceSearch;
+  final LongdoSearchService longdoSearch;
+  final bool autoStartVoice;
+  final double initialRefLat;
+  final double initialRefLng;
+  final bool initialRefFromGps;
   final ValueChanged<PlaceLandmark> onSelectLandmark;
   final ValueChanged<HousePin> onSelectPin;
+  final ValueChanged<SearchHistoryEntry> onSelectHistoryLocation;
+  final void Function(double lat, double lng, String label) onNavigateRequested;
+  final Future<void> Function(double lat, double lng, String label, String address)
+      onQuickPinFromSearch;
 
   @override
   State<_QuickOfflineSearchSheet> createState() => _QuickOfflineSearchSheetState();
@@ -696,10 +983,118 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
   ];
 
   final _ctrl = TextEditingController();
+  late final SearchHistoryService _historyService;
   Timer? _debounce;
   String? _selectedCategory;
   List<PlaceLandmark> _landmarks = const [];
   List<HousePin> _pins = const [];
+  List<LongdoSearchPlace> _longdoResults = const [];
+  ({double lat, double lng})? _directCoords;
+  bool _loadingLongdo = false;
+  String? _longdoError;
+  List<SearchHistoryEntry> _history = const [];
+  late double _refLat;
+  late double _refLng;
+  late bool _refFromGps;
+  bool _listeningVoice = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refLat = widget.initialRefLat;
+    _refLng = widget.initialRefLng;
+    _refFromGps = widget.initialRefFromGps;
+    _historyService = SearchHistoryService(widget.db);
+    unawaited(_loadHistory());
+    unawaited(_resolveUserGps());
+    if (widget.autoStartVoice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_startVoiceSearch());
+      });
+    }
+  }
+
+  Future<void> _startVoiceSearch() async {
+    if (_listeningVoice) return;
+    setState(() => _listeningVoice = true);
+    try {
+      final res = await widget.voiceSearch.listen();
+      if (!mounted) return;
+      if (res.errorMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.errorMessage!)),
+        );
+        return;
+      }
+      if (res.hasText) {
+        final spoken = res.text!;
+        _ctrl.text = spoken;
+        _ctrl.selection = TextSelection.fromPosition(
+          TextPosition(offset: spoken.length),
+        );
+        final items = await _historyService.addQuery(spoken);
+        if (mounted) {
+          setState(() => _history = items);
+        }
+        _triggerSearch(immediate: true);
+      }
+    } finally {
+      if (mounted) setState(() => _listeningVoice = false);
+    }
+  }
+
+  Future<void> _resolveUserGps() async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) return;
+      final perm = await Geolocator.checkPermission();
+      if (perm != LocationPermission.always && perm != LocationPermission.whileInUse) {
+        return;
+      }
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && mounted) {
+        setState(() {
+          _refLat = last.latitude;
+          _refLng = last.longitude;
+          _refFromGps = true;
+        });
+        if (_selectedCategory != null) {
+          _triggerSearch(immediate: true);
+        }
+      }
+      final current = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 4),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _refLat = current.latitude;
+        _refLng = current.longitude;
+        _refFromGps = true;
+      });
+      if (_selectedCategory != null) {
+        _triggerSearch(immediate: true);
+      }
+    } catch (_) {
+      // Keep fallback map center coordinates when GPS is unavailable offline.
+    }
+  }
+
+  String _formatDistanceKm(double lat, double lng) {
+    final km = RouteService.haversineKm(_refLat, _refLng, lat, lng);
+    if (km < 1.0) {
+      return '${(km * 1000).round()} ม.';
+    }
+    return '${km.toStringAsFixed(km < 10 ? 1 : 0)} กม.';
+  }
+
+  Future<void> _loadHistory() async {
+    final items = await _historyService.load();
+    if (!mounted) return;
+    setState(() => _history = items);
+  }
 
   @override
   void dispose() {
@@ -736,10 +1131,59 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
     };
   }
 
+  Future<void> _runLongdoOnlineSearch() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty || !widget.longdoSearch.isConfigured || _loadingLongdo) return;
+    setState(() {
+      _loadingLongdo = true;
+      _longdoError = null;
+    });
+    try {
+      final hits = await widget.longdoSearch.search(
+        q,
+        nearLat: _refLat,
+        nearLng: _refLng,
+        limit: 10,
+      );
+      if (!mounted) return;
+      setState(() {
+        _longdoResults = hits;
+        if (hits.isEmpty) {
+          _longdoError = 'ไม่พบผลลัพธ์เพิ่มเติมใน Longdo Map';
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _longdoResults = const [];
+        _longdoError = 'ต้องเชื่อมต่ออินเทอร์เน็ตเพื่อค้นหาออนไลน์ผ่าน Longdo Map';
+      });
+    } finally {
+      if (mounted) setState(() => _loadingLongdo = false);
+    }
+  }
+
   void _triggerSearch({bool immediate = false}) {
     _debounce?.cancel();
     final q = _ctrl.text.trim();
     if (q.isEmpty && _selectedCategory == null) {
+      setState(() {
+        _landmarks = const [];
+        _pins = const [];
+        _longdoResults = const [];
+        _directCoords = null;
+        _longdoError = null;
+      });
+      return;
+    }
+
+    final parsedCoords = SmartSearchHelper.parseDirectCoordinates(q);
+    setState(() {
+      _directCoords = parsedCoords;
+      _longdoResults = const [];
+      _longdoError = null;
+    });
+    if (parsedCoords != null) {
       setState(() {
         _landmarks = const [];
         _pins = const [];
@@ -751,6 +1195,8 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
       final lms = await widget.db.searchLandmarks(
         q,
         category: _selectedCategory,
+        nearLat: _refLat,
+        nearLng: _refLng,
         limit: LowRamConfig.searchLimit,
       );
       final pins = (q.isNotEmpty && _selectedCategory == null)
@@ -761,6 +1207,13 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
         _landmarks = lms;
         _pins = pins;
       });
+      // Auto-fallback to Longdo Map online search when offline search has 0 hits.
+      if (lms.isEmpty &&
+          pins.isEmpty &&
+          q.length >= 2 &&
+          widget.longdoSearch.isConfigured) {
+        unawaited(_runLongdoOnlineSearch());
+      }
     }
 
     if (immediate) {
@@ -785,12 +1238,51 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
             TextField(
               controller: _ctrl,
               autofocus: true,
-              onChanged: (_) => _triggerSearch(),
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
+              textInputAction: TextInputAction.search,
+              onChanged: (_) {
+                setState(() {});
+                _triggerSearch();
+              },
+              onSubmitted: (value) {
+                final q = value.trim();
+                if (q.isNotEmpty) {
+                  unawaited(_historyService.addQuery(q).then((items) {
+                    if (mounted) setState(() => _history = items);
+                  }));
+                }
+                _triggerSearch(immediate: true);
+              },
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
                 hintText: 'ค้นหาหมู่บ้าน, วัด, โรงเรียน, ปั๊มน้ำมัน, ราชการ, บ้านเลขที่...',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 isDense: true,
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_ctrl.text.isNotEmpty)
+                      IconButton(
+                        tooltip: 'ล้างคำค้นหา',
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _ctrl.clear();
+                          setState(() {});
+                          _triggerSearch(immediate: true);
+                        },
+                      ),
+                    IconButton(
+                      tooltip: 'ค้นหาด้วยเสียง',
+                      icon: Icon(
+                        _listeningVoice ? Icons.mic : Icons.mic_none,
+                        size: 20,
+                        color: _listeningVoice
+                            ? Theme.of(ctx).colorScheme.primary
+                            : null,
+                      ),
+                      onPressed: _listeningVoice ? null : _startVoiceSearch,
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -818,21 +1310,90 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
             const SizedBox(height: 8),
             Expanded(
               child: !hasInput
-                  ? const Center(
-                      child: Text(
-                        'พิมพ์ชื่อสถานที่ หรือเลือกหมวดหมู่ด้านบน\n(ขอนแก่น: หมู่บ้าน 2,616 + สถานที่สำคัญ 2,807 จุด)',
-                        textAlign: TextAlign.center,
-                      ),
-                    )
+                  ? _buildHistoryOrEmpty(ctx, scrollCtrl)
                   : ListView(
                       controller: scrollCtrl,
                       children: [
+                        if (_directCoords != null)
+                          Card(
+                            color: Theme.of(ctx).colorScheme.primaryContainer.withValues(alpha: 0.45),
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              leading: const Icon(Icons.my_location),
+                              title: Text(
+                                'ไปที่พิกัด ${_directCoords!.lat.toStringAsFixed(6)}, ${_directCoords!.lng.toStringAsFixed(6)}',
+                              ),
+                              subtitle: Text(
+                                'ระยะห่าง ${_formatDistanceKm(_directCoords!.lat, _directCoords!.lng)} · แตะเพื่อเลื่อนแผนที่ไปจุดนี้',
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'ปักหมุดจุดนี้',
+                                    icon: const Icon(Icons.add_location_alt_outlined, size: 20),
+                                    onPressed: () {
+                                      final c = _directCoords!;
+                                      unawaited(
+                                        widget.onQuickPinFromSearch(
+                                          c.lat,
+                                          c.lng,
+                                          '',
+                                          '',
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
+                                    icon: const Icon(Icons.navigation_outlined, size: 20),
+                                    onPressed: () {
+                                      final c = _directCoords!;
+                                      widget.onNavigateRequested(
+                                        c.lat,
+                                        c.lng,
+                                        'พิกัด ${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}',
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                              onTap: () {
+                                final c = _directCoords!;
+                                final label = 'พิกัด ${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}';
+                                final entry = SearchHistoryEntry(
+                                  kind: SearchHistoryKind.landmark,
+                                  label: label,
+                                  subtitle: 'พิกัดโดยตรง',
+                                  lat: c.lat,
+                                  lng: c.lng,
+                                  zoom: 16.5,
+                                  timestampMs: DateTime.now().millisecondsSinceEpoch,
+                                );
+                                unawaited(_historyService.bumpEntry(entry));
+                                widget.onSelectHistoryLocation(entry);
+                              },
+                            ),
+                          ),
                         if (_landmarks.isNotEmpty) ...[
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Text(
-                              'สถานที่สำคัญ / หมู่บ้าน (${_landmarks.length})',
-                              style: Theme.of(ctx).textTheme.labelLarge,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'สถานที่สำคัญ / หมู่บ้าน (${_landmarks.length})',
+                                    style: Theme.of(ctx).textTheme.labelLarge,
+                                  ),
+                                ),
+                                if (_selectedCategory != null)
+                                  Text(
+                                    _refFromGps ? 'เรียงใกล้ฉัน' : 'เรียงใกล้พื้นที่',
+                                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                          color: Theme.of(ctx).colorScheme.primary,
+                                        ),
+                                  ),
+                              ],
                             ),
                           ),
                           ..._landmarks.map(
@@ -841,22 +1402,21 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
                               leading: Icon(_iconForPlaceType(lm.placeType)),
                               title: Text(lm.name),
                               subtitle: Text(
-                                '${_labelForPlaceType(lm.placeType)}'
+                                '${_formatDistanceKm(lm.lat, lm.lng)} · ${_labelForPlaceType(lm.placeType)}'
                                 '${lm.nameEn.isNotEmpty ? ' · ${lm.nameEn}' : ''}',
                               ),
                               trailing: IconButton(
-                                tooltip: 'นำทาง Google Maps',
+                                tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
                                 icon: const Icon(Icons.navigation_outlined, size: 18),
                                 onPressed: () {
-                                  widget.mapsIo.openInGoogleMaps(
-                                    lat: lm.lat,
-                                    lng: lm.lng,
-                                    label: lm.name,
-                                    navigationMode: true,
-                                  );
+                                  unawaited(_historyService.addLandmark(lm));
+                                  widget.onNavigateRequested(lm.lat, lm.lng, lm.name);
                                 },
                               ),
-                              onTap: () => widget.onSelectLandmark(lm),
+                              onTap: () {
+                                unawaited(_historyService.addLandmark(lm));
+                                widget.onSelectLandmark(lm);
+                              },
                             ),
                           ),
                         ],
@@ -874,21 +1434,249 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
                               leading: const Icon(Icons.home_outlined),
                               title: Text('บ้านเลขที่ ${p.houseNo}${p.moo.isNotEmpty ? ' ม.${p.moo}' : ''}'),
                               subtitle: Text('${p.subdistrict} · ${p.district}'),
-                              onTap: () => widget.onSelectPin(p),
+                              trailing: IconButton(
+                                tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
+                                icon: const Icon(Icons.navigation_outlined, size: 18),
+                                onPressed: () {
+                                  unawaited(_historyService.addPin(p));
+                                  widget.onNavigateRequested(
+                                    p.lat,
+                                    p.lng,
+                                    'บ้านเลขที่ ${p.houseNo}${p.moo.isNotEmpty ? ' ม.${p.moo}' : ''}',
+                                  );
+                                },
+                              ),
+                              onTap: () {
+                                unawaited(_historyService.addPin(p));
+                                widget.onSelectPin(p);
+                              },
                             ),
                           ),
                         ],
-                        if (_landmarks.isEmpty && _pins.isEmpty)
+                        if (_directCoords == null &&
+                            _landmarks.isEmpty &&
+                            _pins.isEmpty &&
+                            _longdoResults.isEmpty)
                           const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Center(child: Text('ไม่พบผลลัพธ์')),
+                            padding: EdgeInsets.fromLTRB(24, 24, 24, 12),
+                            child: Center(child: Text('ไม่พบผลลัพธ์ในฐานข้อมูลออฟไลน์')),
                           ),
+                        if (_directCoords == null &&
+                            widget.longdoSearch.isConfigured &&
+                            _ctrl.text.trim().isNotEmpty) ...[
+                          const Divider(height: 20),
+                          if (_longdoResults.isNotEmpty) ...[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.public, size: 16),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'ผลค้นหาออนไลน์ Longdo Map (${_longdoResults.length})',
+                                    style: Theme.of(ctx).textTheme.labelLarge,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ..._longdoResults.map(
+                              (lp) => ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.location_on_outlined),
+                                title: Text(lp.name),
+                                subtitle: Text(
+                                  '${_formatDistanceKm(lp.lat, lp.lng)}'
+                                  '${lp.address.isNotEmpty ? ' · ${lp.address}' : ''}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'ปักหมุดจุดนี้',
+                                      icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                                      onPressed: () {
+                                        unawaited(_historyService.addQuery(lp.name));
+                                        unawaited(
+                                          widget.onQuickPinFromSearch(
+                                            lp.lat,
+                                            lp.lng,
+                                            lp.name,
+                                            lp.address,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
+                                      icon: const Icon(Icons.navigation_outlined, size: 18),
+                                      onPressed: () {
+                                        unawaited(_historyService.addQuery(lp.name));
+                                        widget.onNavigateRequested(lp.lat, lp.lng, lp.name);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                onTap: () {
+                                  unawaited(
+                                    _historyService.bumpEntry(
+                                      SearchHistoryEntry(
+                                        kind: SearchHistoryKind.landmark,
+                                        label: lp.name,
+                                        subtitle: lp.address,
+                                        lat: lp.lat,
+                                        lng: lp.lng,
+                                        zoom: 16.0,
+                                        timestampMs: DateTime.now().millisecondsSinceEpoch,
+                                      ),
+                                    ),
+                                  );
+                                  widget.onSelectHistoryLocation(
+                                    SearchHistoryEntry(
+                                      kind: SearchHistoryKind.landmark,
+                                      label: lp.name,
+                                      subtitle: lp.address,
+                                      lat: lp.lat,
+                                      lng: lp.lng,
+                                      zoom: 16.0,
+                                      timestampMs: DateTime.now().millisecondsSinceEpoch,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ] else ...[
+                            Center(
+                              child: OutlinedButton.icon(
+                                onPressed: _loadingLongdo ? null : _runLongdoOnlineSearch,
+                                icon: _loadingLongdo
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.public, size: 18),
+                                label: Text(
+                                  _loadingLongdo
+                                      ? 'กำลังค้นหาผ่าน Longdo Map...'
+                                      : 'ค้นหาออนไลน์เพิ่มเติม (Longdo Map)',
+                                ),
+                              ),
+                            ),
+                            if (_longdoError != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Center(
+                                  child: Text(
+                                    _longdoError!,
+                                    style: Theme.of(ctx).textTheme.bodySmall,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
                       ],
                     ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHistoryOrEmpty(BuildContext ctx, ScrollController scrollCtrl) {
+    if (_history.isEmpty) {
+      return const Center(
+        child: Text(
+          'พิมพ์ชื่อสถานที่ หรือเลือกหมวดหมู่ด้านบน\n(ข้อมูลออฟไลน์ 15,112 จุด ทั่วขอนแก่น + หน่วยงานยุติธรรมทั่วไทย)',
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+    return ListView(
+      controller: scrollCtrl,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.history, size: 18),
+            const SizedBox(width: 6),
+            Text(
+              'ประวัติการค้นหาล่าสุด (${_history.length})',
+              style: Theme.of(ctx).textTheme.labelLarge,
+            ),
+            const Spacer(),
+            TextButton(
+              onPressed: () async {
+                await _historyService.clear();
+                if (!mounted) return;
+                setState(() => _history = const []);
+              },
+              child: const Text('ล้างทั้งหมด'),
+            ),
+          ],
+        ),
+        ...List.generate(_history.length, (index) {
+          final item = _history[index];
+          final IconData leadingIcon = switch (item.kind) {
+            SearchHistoryKind.query => Icons.history,
+            SearchHistoryKind.pin => Icons.home_outlined,
+            SearchHistoryKind.landmark => item.placeType.isNotEmpty
+                ? _iconForPlaceType(item.placeType)
+                : Icons.location_city_outlined,
+          };
+          return ListTile(
+            dense: true,
+            leading: Icon(leadingIcon, size: 20),
+            title: Text(item.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: item.subtitle.isNotEmpty
+                ? Text(item.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis)
+                : null,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.lat != null && item.lng != null)
+                  IconButton(
+                    tooltip: 'นำทาง (เลือกในแอป / Google Maps)',
+                    icon: const Icon(Icons.navigation_outlined, size: 18),
+                    onPressed: () {
+                      unawaited(_historyService.bumpEntry(item));
+                      widget.onNavigateRequested(item.lat!, item.lng!, item.label);
+                    },
+                  ),
+                IconButton(
+                  tooltip: 'ลบรายการนี้',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () async {
+                    final updated = await _historyService.removeAt(index);
+                    if (!mounted) return;
+                    setState(() => _history = updated);
+                  },
+                ),
+              ],
+            ),
+            onTap: () {
+              if (item.kind == SearchHistoryKind.query ||
+                  item.lat == null ||
+                  item.lng == null) {
+                final q = item.query.isNotEmpty ? item.query : item.label;
+                _ctrl.text = q;
+                _ctrl.selection = TextSelection.fromPosition(
+                  TextPosition(offset: q.length),
+                );
+                unawaited(_historyService.bumpEntry(item).then((items) {
+                  if (mounted) setState(() => _history = items);
+                }));
+                _triggerSearch(immediate: true);
+              } else {
+                unawaited(_historyService.bumpEntry(item));
+                widget.onSelectHistoryLocation(item);
+              }
+            },
+          );
+        }),
+      ],
     );
   }
 }

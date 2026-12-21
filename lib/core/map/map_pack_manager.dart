@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -132,6 +133,11 @@ class MapPackManager {
   static const String metaPacksBaseUrl = 'map_packs_base_url';
   static const String metaHighRamMode = 'high_ram_mode';
   static const String provinceRoadGraphFileName = 'kk_province_roads.json.gz';
+  static const String isanRoadGraphFileName = 'th_northeast_roads.json.gz';
+  static const String isanPoisPackFileName = 'th_northeast_pois.json.gz';
+  static const String kkBoundariesPackFileName = 'kk_admin_boundaries.geojson.gz';
+  static const String kkBoundariesPlainFileName = 'kk_admin_boundaries.geojson';
+  static const String kk8SatellitePackFileName = 'kk_8districts_satellite.mbtiles';
   static const String defaultBaseUrl = String.fromEnvironment('MAP_PACKS_BASE_URL', defaultValue: '');
 
   final AppDatabase _db;
@@ -267,25 +273,26 @@ class MapPackManager {
     await _db.setSyncMeta(metaHighRamMode, enabled ? 'true' : 'false');
   }
 
-  Future<({bool installed, int sizeBytes})> getProvinceRoadGraphStatus() async {
+  Future<({bool installed, int sizeBytes})> getAddonFileStatus(String fileName) async {
     final dir = await getPacksDirectory();
-    final file = File(p.join(dir.path, provinceRoadGraphFileName));
+    final file = File(p.join(dir.path, fileName));
     if (await file.exists()) {
       final len = await file.length();
-      if (len > 1000) return (installed: true, sizeBytes: len);
+      if (len > 500) return (installed: true, sizeBytes: len);
     }
     return (installed: false, sizeBytes: 0);
   }
 
-  Future<File> downloadProvinceRoadGraph({
+  Future<File> downloadAddonFile(
+    String fileName, {
     required String baseUrl,
     void Function(int received, int total)? onProgress,
     CancelToken? cancelToken,
   }) async {
     final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    final url = '$cleanBase/$provinceRoadGraphFileName';
+    final url = '$cleanBase/$fileName';
     final dir = await getPacksDirectory();
-    final target = File(p.join(dir.path, provinceRoadGraphFileName));
+    final target = File(p.join(dir.path, fileName));
     final part = File('${target.path}.part');
     try {
       if (await part.exists()) await part.delete();
@@ -309,11 +316,143 @@ class MapPackManager {
     }
   }
 
-  Future<void> deleteProvinceRoadGraph() async {
+  Future<void> deleteAddonFile(String fileName) async {
     final dir = await getPacksDirectory();
-    final file = File(p.join(dir.path, provinceRoadGraphFileName));
+    final file = File(p.join(dir.path, fileName));
     if (await file.exists()) await file.delete();
   }
+
+  Future<({bool installed, int sizeBytes})> getProvinceRoadGraphStatus() =>
+      getAddonFileStatus(provinceRoadGraphFileName);
+
+  Future<File> downloadProvinceRoadGraph({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        provinceRoadGraphFileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteProvinceRoadGraph() => deleteAddonFile(provinceRoadGraphFileName);
+
+  Future<({bool installed, int sizeBytes})> getIsanRoadGraphStatus() =>
+      getAddonFileStatus(isanRoadGraphFileName);
+
+  Future<File> downloadIsanRoadGraph({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        isanRoadGraphFileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteIsanRoadGraph() => deleteAddonFile(isanRoadGraphFileName);
+
+  Future<({bool installed, int sizeBytes})> getIsanPoisStatus() =>
+      getAddonFileStatus(isanPoisPackFileName);
+
+  /// Downloads Northeast Thailand villages & POIs pack and imports into SQLite.
+  Future<int> downloadAndImportIsanPois({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final file = await downloadAddonFile(
+      isanPoisPackFileName,
+      baseUrl: baseUrl,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    final gzBytes = await file.readAsBytes();
+    final rawJson = utf8.decode(gzip.decode(gzBytes));
+    final list = jsonDecode(rawJson) as List;
+    final companions = <PlaceLandmarksCompanion>[];
+    for (final item in list) {
+      if (item is! Map) continue;
+      final id = item['id']?.toString() ?? '';
+      final name = item['name']?.toString() ?? '';
+      final lat = (item['lat'] as num?)?.toDouble();
+      final lng = (item['lng'] as num?)?.toDouble();
+      if (id.isEmpty || name.isEmpty || lat == null || lng == null) continue;
+      companions.add(
+        PlaceLandmarksCompanion.insert(
+          id: id,
+          name: name,
+          nameEn: Value(item['name_en']?.toString() ?? ''),
+          placeType: Value(item['place_type']?.toString() ?? 'village'),
+          lat: lat,
+          lng: lng,
+        ),
+      );
+    }
+    const chunkSize = 1000;
+    for (var i = 0; i < companions.length; i += chunkSize) {
+      final end = (i + chunkSize < companions.length) ? i + chunkSize : companions.length;
+      await _db.seedLandmarksBatch(companions.sublist(i, end));
+    }
+    return companions.length;
+  }
+
+  Future<void> deleteIsanPoisPack() async {
+    await deleteAddonFile(isanPoisPackFileName);
+    await _db.customStatement("DELETE FROM place_landmarks WHERE id LIKE 'isan_%'");
+  }
+
+  Future<({bool installed, int sizeBytes})> getBoundariesPackStatus() =>
+      getAddonFileStatus(kkBoundariesPlainFileName);
+
+  /// Downloads Khon Kaen Amphoe/Tambon GeoJSON boundaries (.geojson.gz) and
+  /// unpacks to `.geojson` so MapLibre can render it natively from disk.
+  Future<File> downloadBoundariesPack({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final gzFile = await downloadAddonFile(
+      kkBoundariesPackFileName,
+      baseUrl: baseUrl,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    final dir = await getPacksDirectory();
+    final plainFile = File(p.join(dir.path, kkBoundariesPlainFileName));
+    final decoded = gzip.decode(await gzFile.readAsBytes());
+    await plainFile.writeAsBytes(decoded, flush: true);
+    try {
+      await gzFile.delete();
+    } catch (_) {}
+    return plainFile;
+  }
+
+  Future<void> deleteBoundariesPack() async {
+    await deleteAddonFile(kkBoundariesPlainFileName);
+    await deleteAddonFile(kkBoundariesPackFileName);
+  }
+
+  Future<({bool installed, int sizeBytes})> getOfflineSatelliteStatus() =>
+      getAddonFileStatus(kk8SatellitePackFileName);
+
+  Future<File> downloadOfflineSatellitePack({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        kk8SatellitePackFileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteOfflineSatellitePack() => deleteAddonFile(kk8SatellitePackFileName);
 
   /// Fetches `<baseUrl>/manifest.json` so the UI knows remote sizes & SHA-256 hashes.
   Future<Map<String, RemotePackMeta>> fetchRemoteManifest(String baseUrl) async {
@@ -419,6 +558,7 @@ class MapPackManager {
   /// raster imagery underneath offline roads & Thai labels when [satelliteMode] is true).
   Future<ActiveMapStyle> prepareActiveStyle({
     bool satelliteMode = false,
+    bool darkMode = false,
     String? rawCatalogOverride,
     String? rawStyleTemplateOverride,
   }) async {
@@ -429,9 +569,12 @@ class MapPackManager {
     );
 
     final dir = await getPacksDirectory();
-    final styleFile = File(
-      p.join(dir.path, satelliteMode ? 'active_style_satellite.json' : 'active_style.json'),
-    );
+    final styleFileName = satelliteMode
+        ? 'active_style_satellite.json'
+        : darkMode
+            ? 'active_style_dark.json'
+            : 'active_style.json';
+    final styleFile = File(p.join(dir.path, styleFileName));
 
     final rawTemplate =
         rawStyleTemplateOverride ?? await rootBundle.loadString(styleTemplateAssetPath);
@@ -445,15 +588,23 @@ class MapPackManager {
       sources['osm_local'] = osmLocal;
 
       if (satelliteMode) {
-        sources['esri_satellite'] = {
-          'type': 'raster',
-          'tiles': [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          ],
-          'tileSize': 256,
-          'maxzoom': 18,
-          'attribution': 'Tiles © Esri',
-        };
+        final offlineSatFile = File(p.join(dir.path, kk8SatellitePackFileName));
+        final hasOfflineSat = await offlineSatFile.exists() && await offlineSatFile.length() > 10000;
+        sources['esri_satellite'] = hasOfflineSat
+            ? {
+                'type': 'raster',
+                'url': 'mbtiles://${offlineSatFile.path}',
+                'tileSize': 256,
+              }
+            : {
+                'type': 'raster',
+                'tiles': [
+                  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                ],
+                'tileSize': 256,
+                'maxzoom': 18,
+                'attribution': 'Tiles © Esri',
+              };
         final layers = ((styleJson['layers'] as List?) ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((l) => l['id'] != 'water') // let real satellite water show through
@@ -466,6 +617,53 @@ class MapPackManager {
           'source': 'esri_satellite',
           'paint': {'raster-opacity': 1.0},
         });
+        styleJson['layers'] = layers;
+      }
+
+      if (darkMode && !satelliteMode) {
+        final layers = ((styleJson['layers'] as List?) ?? const [])
+            .map((e) => _applyDarkThemeToLayer(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        styleJson['layers'] = layers;
+      }
+
+      // Optional Pack 3: Khon Kaen Amphoe & Tambon administrative boundary overlay
+      final boundariesFile = File(p.join(dir.path, kkBoundariesPlainFileName));
+      if (await boundariesFile.exists() && await boundariesFile.length() > 500) {
+        sources['kk_boundaries'] = {
+          'type': 'geojson',
+          'data': 'file://${boundariesFile.path}',
+        };
+        final layers = ((styleJson['layers'] as List?) ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        layers.addAll([
+          {
+            'id': 'kk-tambon-line',
+            'type': 'line',
+            'source': 'kk_boundaries',
+            'filter': ['==', ['get', 'level'], 'tambon'],
+            'minzoom': 10.5,
+            'paint': {
+              'line-color': (satelliteMode || darkMode) ? '#f48fb1' : '#7b1fa2',
+              'line-width': 1.3,
+              'line-dasharray': [3, 2],
+              'line-opacity': 0.85,
+            },
+          },
+          {
+            'id': 'kk-district-line',
+            'type': 'line',
+            'source': 'kk_boundaries',
+            'filter': ['==', ['get', 'level'], 'district'],
+            'minzoom': 8.0,
+            'paint': {
+              'line-color': (satelliteMode || darkMode) ? '#ffd54f' : '#4a148c',
+              'line-width': 2.2,
+              'line-opacity': 0.9,
+            },
+          },
+        ]);
         styleJson['layers'] = layers;
       }
 
@@ -509,7 +707,7 @@ class MapPackManager {
         {
           'id': 'background',
           'type': 'background',
-          'paint': {'background-color': '#f4f1ea'},
+          'paint': {'background-color': darkMode ? '#141923' : '#f4f1ea'},
         }
       ];
     }
@@ -520,5 +718,42 @@ class MapPackManager {
       pack: activeStatus.spec,
       hasOfflineTiles: activeStatus.installed,
     );
+  }
+
+  static Map<String, dynamic> _applyDarkThemeToLayer(Map<String, dynamic> layer) {
+    final id = (layer['id'] ?? '').toString().toLowerCase();
+    final type = (layer['type'] ?? '').toString().toLowerCase();
+    final paint = Map<String, dynamic>.from((layer['paint'] as Map?) ?? const {});
+
+    if (type == 'background') {
+      paint['background-color'] = '#141923';
+    } else if (type == 'fill') {
+      if (id.contains('water')) {
+        paint['fill-color'] = '#0d2238';
+      } else if (id.contains('park') || id.contains('green') || id.contains('landcover')) {
+        paint['fill-color'] = '#1a2b22';
+      } else if (id.contains('building')) {
+        paint['fill-color'] = '#232a36';
+      } else {
+        paint['fill-color'] = '#1b2230';
+      }
+    } else if (type == 'line') {
+      if (id.contains('water')) {
+        paint['line-color'] = '#163a5f';
+      } else if (id.contains('motorway') || id.contains('trunk') || id.contains('major')) {
+        paint['line-color'] = '#eab308';
+      } else if (id.contains('primary') || id.contains('secondary')) {
+        paint['line-color'] = '#94a3b8';
+      } else if (id.contains('road') || id.contains('street') || id.contains('minor')) {
+        paint['line-color'] = '#475569';
+      }
+    } else if (type == 'symbol') {
+      paint['text-color'] = '#e2e8f0';
+      paint['text-halo-color'] = '#0f172a';
+      paint['text-halo-width'] = 1.4;
+    }
+
+    layer['paint'] = paint;
+    return layer;
   }
 }

@@ -25,6 +25,14 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   bool _highRamMode = false;
   bool _provinceRoadsInstalled = false;
   int _provinceRoadsBytes = 0;
+  bool _isanRoadsInstalled = false;
+  int _isanRoadsBytes = 0;
+  bool _isanPoisInstalled = false;
+  int _isanPoisBytes = 0;
+  bool _boundariesInstalled = false;
+  int _boundariesBytes = 0;
+  bool _offlineSatInstalled = false;
+  int _offlineSatBytes = 0;
   bool _loading = true;
   bool _changed = false;
 
@@ -52,6 +60,10 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final url = await widget.manager.getPacksBaseUrl();
       final highRam = await widget.manager.loadHighRamMode();
       final roadStatus = await widget.manager.getProvinceRoadGraphStatus();
+      final isanRoadStatus = await widget.manager.getIsanRoadGraphStatus();
+      final isanPoisStatus = await widget.manager.getIsanPoisStatus();
+      final boundariesStatus = await widget.manager.getBoundariesPackStatus();
+      final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
       Map<String, RemotePackMeta> remote = _remoteManifest;
       if (fetchManifest && url.isNotEmpty) {
         try {
@@ -67,6 +79,14 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _highRamMode = highRam;
           _provinceRoadsInstalled = roadStatus.installed;
           _provinceRoadsBytes = roadStatus.sizeBytes;
+          _isanRoadsInstalled = isanRoadStatus.installed;
+          _isanRoadsBytes = isanRoadStatus.sizeBytes;
+          _isanPoisInstalled = isanPoisStatus.installed;
+          _isanPoisBytes = isanPoisStatus.sizeBytes;
+          _boundariesInstalled = boundariesStatus.installed;
+          _boundariesBytes = boundariesStatus.sizeBytes;
+          _offlineSatInstalled = offlineSatStatus.installed;
+          _offlineSatBytes = offlineSatStatus.sizeBytes;
           _remoteManifest = remote;
         });
       }
@@ -223,7 +243,15 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     }
   }
 
-  Future<void> _downloadProvinceRoads() async {
+  Future<void> _downloadCustomAddon({
+    required String packId,
+    required String successMessage,
+    required Future<void> Function(
+      String baseUrl,
+      void Function(int received, int total) onProgress,
+      CancelToken token,
+    ) action,
+  }) async {
     if (_baseUrl.isEmpty) {
       await _configureBaseUrl();
       if (_baseUrl.isEmpty) return;
@@ -231,28 +259,38 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     if (_downloadingPackId != null) return;
     final token = CancelToken();
     setState(() {
-      _downloadingPackId = '__kk_province_roads__';
+      _downloadingPackId = packId;
       _receivedBytes = 0;
       _totalBytes = 0;
       _cancelToken = token;
     });
     try {
-      await widget.manager.downloadProvinceRoadGraph(
-        baseUrl: _baseUrl,
-        cancelToken: token,
-        onProgress: (r, t) {
+      await action(
+        _baseUrl,
+        (r, t) {
           if (!mounted) return;
           setState(() {
             _receivedBytes = r;
             if (t > 0) _totalBytes = t;
           });
         },
+        token,
       );
       _changed = true;
       await _reload(fetchManifest: false);
       if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(successMessage)));
+      }
+    } on DioException catch (e) {
+      if (CancelToken.isCancel(e)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ยกเลิกการดาวน์โหลดแล้ว')),
+          );
+        }
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ดาวน์โหลดกราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ) แล้ว')),
+          SnackBar(content: Text('ดาวน์โหลดไม่สำเร็จ: ${e.message ?? e.type.name}')),
         );
       }
     } catch (e) {
@@ -351,62 +389,120 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                       },
                     ),
                   ),
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'กราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ)',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _provinceRoadsInstalled
-                                ? 'ติดตั้งแล้ว · ${(_provinceRoadsBytes / (1024 * 1024)).toStringAsFixed(1)} MB (นำทางถนนจริงออฟไลน์ได้ทั้ง 26 อำเภอ)'
-                                : 'ขยายนำทางตามถนนจริงออฟไลน์จาก 8 อำเภอ เป็นครบทั้ง 26 อำเภอ จ.ขอนแก่น',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 8),
-                          if (_downloadingPackId == '__kk_province_roads__') ...[
-                            LinearProgressIndicator(
-                              value: _totalBytes > 0 ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0) : null,
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: () => _cancelToken?.cancel(),
-                                child: const Text('ยกเลิก'),
-                              ),
-                            ),
-                          ] else
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed: _downloadingPackId != null ? null : _downloadProvinceRoads,
-                                  icon: const Icon(Icons.download, size: 18),
-                                  label: Text(_provinceRoadsInstalled ? 'อัปเดตกราฟถนน' : 'ดาวน์โหลดกราฟถนน'),
-                                ),
-                                if (_provinceRoadsInstalled)
-                                  OutlinedButton.icon(
-                                    onPressed: _downloadingPackId != null
-                                        ? null
-                                        : () async {
-                                            await widget.manager.deleteProvinceRoadGraph();
-                                            _changed = true;
-                                            await _reload(fetchManifest: false);
-                                          },
-                                    icon: const Icon(Icons.delete_outline, size: 18),
-                                    label: const Text('ลบ'),
-                                  ),
-                              ],
-                            ),
-                        ],
+                  _buildAddonCard(
+                    packId: '__kk_province_roads__',
+                    title: 'กราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ)',
+                    description: 'ขยายนำทางตามถนนจริงออฟไลน์จาก 8 อำเภอ เป็นครบทั้ง 26 อำเภอ จ.ขอนแก่น (~5.8 MB)',
+                    installed: _provinceRoadsInstalled,
+                    sizeBytes: _provinceRoadsBytes,
+                    installedSuffix: 'นำทางถนนจริงออฟไลน์ได้ทั้ง 26 อำเภอ',
+                    downloadLabel: 'ดาวน์โหลดกราฟถนน',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__kk_province_roads__',
+                      successMessage: 'ดาวน์โหลดกราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ) แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadProvinceRoadGraph(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
                       ),
                     ),
+                    onDelete: () async {
+                      await widget.manager.deleteProvinceRoadGraph();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
+                  ),
+                  _buildAddonCard(
+                    packId: '__th_northeast_roads__',
+                    title: 'กราฟถนนนำทางออฟไลน์ภาคอีสาน (20 จังหวัด)',
+                    description: 'นำทางทางหลวงหลัก-รองข้ามจังหวัดทั่วภาคอีสานแบบออฟไลน์ (~4.3 MB)',
+                    installed: _isanRoadsInstalled,
+                    sizeBytes: _isanRoadsBytes,
+                    installedSuffix: 'นำทางข้ามจังหวัดภาคอีสานแบบออฟไลน์ได้แล้ว',
+                    downloadLabel: 'ดาวน์โหลดกราฟถนนอีสาน',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__th_northeast_roads__',
+                      successMessage: 'ดาวน์โหลดกราฟถนนนำทางออฟไลน์ภาคอีสาน (20 จังหวัด) แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadIsanRoadGraph(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
+                      ),
+                    ),
+                    onDelete: () async {
+                      await widget.manager.deleteIsanRoadGraph();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
+                  ),
+                  _buildAddonCard(
+                    packId: '__th_northeast_pois__',
+                    title: 'จุดพิกัดหมู่บ้าน & สถานที่สำคัญภาคอีสาน (23,935 จุด)',
+                    description: 'ค้นหาหมู่บ้าน วัด โรงเรียน ปั๊มน้ำมัน รพ. ตลาด คาเฟ่ ทั่วภาคอีสานแบบออฟไลน์ (~0.5 MB)',
+                    installed: _isanPoisInstalled,
+                    sizeBytes: _isanPoisBytes,
+                    installedSuffix: 'นำเข้าจุดพิกัดภาคอีสานลงฐานข้อมูลค้นหาแล้ว',
+                    downloadLabel: 'ดาวน์โหลดพิกัดภาคอีสาน',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__th_northeast_pois__',
+                      successMessage: 'ดาวน์โหลดและนำเข้าจุดพิกัดภาคอีสาน (23,935 จุด) แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadAndImportIsanPois(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
+                      ),
+                    ),
+                    onDelete: () async {
+                      await widget.manager.deleteIsanPoisPack();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
+                  ),
+                  _buildAddonCard(
+                    packId: '__kk_boundaries__',
+                    title: 'เส้นแบ่งเขตการปกครอง จ.ขอนแก่น (26 อำเภอ / 199 ตำบล)',
+                    description: 'แสดงเส้นแบ่งเขตอำเภอและเส้นประแบ่งเขตตำบลซ้อนบนแผนที่ (~0.2 MB)',
+                    installed: _boundariesInstalled,
+                    sizeBytes: _boundariesBytes,
+                    installedSuffix: 'แสดงเส้นแบ่งเขตอำเภอ-ตำบลบนแผนที่แล้ว',
+                    downloadLabel: 'ดาวน์โหลดเส้นแบ่งเขต',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__kk_boundaries__',
+                      successMessage: 'ติดตั้งเส้นแบ่งเขตอำเภอ/ตำบล จ.ขอนแก่น แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadBoundariesPack(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
+                      ),
+                    ),
+                    onDelete: () async {
+                      await widget.manager.deleteBoundariesPack();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
+                  ),
+                  _buildAddonCard(
+                    packId: '__kk_8districts_sat__',
+                    title: 'ภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก จ.ขอนแก่น',
+                    description: 'ดูภาพดาวเทียมหลังคาบ้านและซอยลึกได้แม้ไม่มีเน็ต (z10–z15 เหมาะสำหรับเครื่องพื้นที่เยอะ)',
+                    installed: _offlineSatInstalled,
+                    sizeBytes: _offlineSatBytes,
+                    installedSuffix: 'เปิดโหมดดาวเทียมบนแผนที่เพื่อดูภาพออฟไลน์ได้ทันที',
+                    downloadLabel: 'ดาวน์โหลดดาวเทียมออฟไลน์',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__kk_8districts_sat__',
+                      successMessage: 'ดาวน์โหลดภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadOfflineSatellitePack(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
+                      ),
+                    ),
+                    onDelete: () async {
+                      await widget.manager.deleteOfflineSatellitePack();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
                   ),
                   _sectionHeader(context, 'แพ็คหลัก (Core Pack)'),
                   ...core.map(_buildPackCard),
@@ -426,6 +522,93 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
       child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+    );
+  }
+
+  Widget _buildAddonCard({
+    required String packId,
+    required String title,
+    required String description,
+    required bool installed,
+    required int sizeBytes,
+    required String installedSuffix,
+    required String downloadLabel,
+    required VoidCallback onDownload,
+    required VoidCallback onDelete,
+  }) {
+    final isDownloading = _downloadingPackId == packId;
+    final progress = (_totalBytes > 0) ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0) : null;
+    final sizeText = sizeBytes >= 1024 * 1024
+        ? '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+        : '${(sizeBytes / 1024).toStringAsFixed(0)} KB';
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            if (installed)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'ติดตั้งแล้ว · $sizeText ($installedSuffix)',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: const Color(0xFF880E4F),
+                        fontWeight: FontWeight.w500,
+                      ),
+                ),
+              )
+            else
+              Text(description, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            if (isDownloading) ...[
+              LinearProgressIndicator(value: progress),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    progress != null
+                        ? 'กำลังดาวน์โหลด ${(progress * 100).toStringAsFixed(0)}% '
+                            '(${(_receivedBytes / (1024 * 1024)).toStringAsFixed(1)} / '
+                            '${(_totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB)'
+                        : 'กำลังดาวน์โหลด ${(_receivedBytes / (1024 * 1024)).toStringAsFixed(1)} MB...',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  TextButton(
+                    onPressed: () => _cancelToken?.cancel(),
+                    child: const Text('ยกเลิก'),
+                  ),
+                ],
+              ),
+            ] else
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _downloadingPackId != null ? null : onDownload,
+                    icon: const Icon(Icons.download, size: 18),
+                    label: Text(installed ? 'อัปเดตแพ็ค' : downloadLabel),
+                  ),
+                  if (installed)
+                    OutlinedButton.icon(
+                      onPressed: _downloadingPackId != null ? null : onDelete,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('ลบ'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -458,14 +641,28 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
             const SizedBox(height: 4),
             Text(spec.descriptionTh, style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 6),
-            Text(
-              status.installed
-                  ? 'ติดตั้งแล้ว · ${status.sizeMb.toStringAsFixed(1)} MB (${spec.fileName})'
-                  : remote != null
-                      ? 'ยังไม่ติดตั้ง · ขนาดดาวน์โหลด ${remote.sizeMb.toStringAsFixed(1)} MB'
-                      : 'ยังไม่ติดตั้ง · ไฟล์ที่ต้องการ: ${spec.fileName}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            if (status.installed)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'ติดตั้งแล้ว · ${status.sizeMb.toStringAsFixed(1)} MB (${spec.fileName})',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: const Color(0xFF880E4F),
+                        fontWeight: FontWeight.w500,
+                      ),
+                ),
+              )
+            else
+              Text(
+                remote != null
+                    ? 'ยังไม่ติดตั้ง · ขนาดดาวน์โหลด ${remote.sizeMb.toStringAsFixed(1)} MB'
+                    : 'ยังไม่ติดตั้ง · ไฟล์ที่ต้องการ: ${spec.fileName}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             if (isDownloading) ...[
               const SizedBox(height: 8),
               LinearProgressIndicator(value: progress),

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:drift/drift.dart' show Value;
@@ -23,12 +25,18 @@ class MapFocusRequest {
     required this.lng,
     this.zoom = 14.5,
     this.label,
+    this.startInAppNav = false,
+    this.landmarkId,
+    this.pinId,
   });
 
   final double lat;
   final double lng;
   final double zoom;
   final String? label;
+  final bool startInAppNav;
+  final String? landmarkId;
+  final String? pinId;
 }
 
 /// Outdoor-friendly, one-hand MapLibre screen with a floating search bar,
@@ -39,8 +47,10 @@ class MapScreen extends StatefulWidget {
     required this.db,
     required this.packManager,
     this.packVersion = 0,
+    this.landmarksVersion = 0,
     this.onOpenPackManager,
     this.onOpenSearch,
+    this.onVoiceSearch,
     this.onSyncTap,
     this.syncing = false,
     this.focusRequest,
@@ -49,8 +59,10 @@ class MapScreen extends StatefulWidget {
   final AppDatabase db;
   final MapPackManager packManager;
   final int packVersion;
+  final int landmarksVersion;
   final VoidCallback? onOpenPackManager;
   final VoidCallback? onOpenSearch;
+  final VoidCallback? onVoiceSearch;
   final VoidCallback? onSyncTap;
   final bool syncing;
   final ValueListenable<MapFocusRequest?>? focusRequest;
@@ -70,12 +82,16 @@ class _MapScreenState extends State<MapScreen> {
   String? _selectedZone;
   String? _selectedVisitStatus; // null = all, 'PENDING_VISIT', 'VISITED'
   bool _satelliteMode = false;
-  bool _showPois = false;
+  bool _darkMode = false;
+  bool _showPois = true;
   CameraPosition? _savedCamera;
   bool _myLocationEnabled = false;
   bool _locatingGps = false;
   bool _crosshairMode = false;
   LatLng? _crosshairTarget;
+  String? _crosshairAddress;
+  ({HousePin pin, double meters})? _nearbyPendingPin;
+  String? _dismissedNearbyPinId;
   bool _routing = false;
   Position? _lastGpsPosition;
   RouteEstimate? _activeRoute;
@@ -84,6 +100,8 @@ class _MapScreenState extends State<MapScreen> {
   List<(double lat, double lng)>? _activeMultiStops;
   InAppNavController? _navController;
   bool _followNavCamera = true;
+  bool _headingUpNav = true;
+  MapFocusRequest? _lastHandledFocus;
 
   @override
   void initState() {
@@ -104,6 +122,8 @@ class _MapScreenState extends State<MapScreen> {
       _loader = null;
       _controller = null;
       _loadActiveStyle();
+    } else if (oldWidget.landmarksVersion != widget.landmarksVersion) {
+      unawaited(_loader?.refreshNow());
     }
   }
 
@@ -118,35 +138,201 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _onFocusRequested() async {
     final req = widget.focusRequest?.value;
     final ctrl = _controller;
-    if (req == null || ctrl == null) return;
+    if (req == null || ctrl == null || identical(req, _lastHandledFocus)) return;
+    _lastHandledFocus = req;
     final clampedZoom = min(req.zoom, LowRamConfig.maxMapZoom);
     await ctrl.animateCamera(
       CameraUpdate.newLatLngZoom(LatLng(req.lat, req.lng), clampedZoom),
     );
+    if (!mounted) return;
+    if (req.startInAppNav) {
+      await _navigateDirectlyTo(
+        toLat: req.lat,
+        toLng: req.lng,
+        label: req.label ?? 'ปลายทาง',
+      );
+    } else if (req.landmarkId != null) {
+      await _showLandmarkBottomSheet(req.landmarkId!);
+    } else if (req.pinId != null) {
+      await _showPinBottomSheet(req.pinId!);
+    }
   }
 
   Future<void> _loadActiveStyle() async {
     final style = await widget.packManager.prepareActiveStyle(
       satelliteMode: _satelliteMode,
+      darkMode: _darkMode,
     );
     if (!mounted) return;
     setState(() => _activeStyle = style);
   }
 
-  Future<void> _toggleSatelliteMode() async {
+  Future<void> _setMapMode({required bool satellite, required bool dark}) async {
+    if (_satelliteMode == satellite && _darkMode == dark) return;
     _savedCamera = _controller?.cameraPosition ?? _savedCamera;
     _loader?.dispose();
     _loader = null;
     _controller = null;
-    setState(() => _satelliteMode = !_satelliteMode);
+    setState(() {
+      _satelliteMode = satellite;
+      _darkMode = dark;
+    });
     await _loadActiveStyle();
+  }
+
+  String get _mapLayerPillLabel {
+    if (_satelliteMode) return 'ดาวเทียม';
+    if (_darkMode) return 'กลางคืน';
+    return 'ชั้นแผนที่';
+  }
+
+  Future<void> _openMapLayersSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget modeCard({
+            required IconData icon,
+            required String title,
+            required String subtitle,
+            required bool selected,
+            required VoidCallback onTap,
+          }) {
+            final scheme = Theme.of(ctx).colorScheme;
+            return Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onTap,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: selected ? scheme.primaryContainer : scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected ? scheme.primary : scheme.outlineVariant,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 26,
+                        color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                          color: selected ? scheme.primary : scheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.layers_outlined, size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        'ประเภทแผนที่และชั้นข้อมูล',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      modeCard(
+                        icon: Icons.map_outlined,
+                        title: 'ปกติ',
+                        subtitle: 'ออฟไลน์',
+                        selected: !_satelliteMode && !_darkMode,
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          await _setMapMode(satellite: false, dark: false);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      modeCard(
+                        icon: Icons.dark_mode_outlined,
+                        title: 'กลางคืน',
+                        subtitle: 'ออฟไลน์',
+                        selected: _darkMode && !_satelliteMode,
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          await _setMapMode(satellite: false, dark: true);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      modeCard(
+                        icon: Icons.satellite_alt_outlined,
+                        title: 'ดาวเทียม',
+                        subtitle: 'ไฮบริด',
+                        selected: _satelliteMode,
+                        onTap: () async {
+                          Navigator.of(ctx).pop();
+                          await _setMapMode(satellite: true, dark: false);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.place_outlined),
+                    title: const Text('จุดสถานที่สำคัญ (POI)'),
+                    subtitle: const Text('วัด โรงเรียน ปั๊มน้ำมัน ราชการ 7-11 คาเฟ่'),
+                    value: _showPois,
+                    onChanged: (_) async {
+                      await _toggleShowPois();
+                      setSheetState(() {});
+                    },
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.download_for_offline_outlined),
+                    title: const Text('จัดการแพ็คแผนที่ / เส้นแบ่งเขต / ดาวเทียมออฟไลน์'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      widget.onOpenPackManager?.call();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _toggleShowPois() async {
     final next = !_showPois;
     setState(() => _showPois = next);
     await _loader?.setShowPois(next);
-    if (next && mounted && (_controller?.cameraPosition?.zoom ?? 0) < 12.5) {
+    if (next && mounted && (_controller?.cameraPosition?.zoom ?? 12.0) < 10.5) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('เปิดจุดสถานที่สำคัญแล้ว — ซูมเข้าเพื่อดูวัด โรงเรียน ปั๊มน้ำมัน และร้านสะดวกซื้อ'),
@@ -475,13 +661,14 @@ class _MapScreenState extends State<MapScreen> {
       route: route,
       destinationLabel: _activeRouteLabel,
       onPositionUpdated: (lat, lng, heading) {
+        unawaited(_checkNearbyPendingPin(lat, lng));
         if (!mounted || !_followNavCamera) return;
         _controller?.animateCamera(
           CameraUpdate.newCameraPosition(
             CameraPosition(
               target: LatLng(lat, lng),
               zoom: 16.5,
-              bearing: heading > 0 ? heading : 0,
+              bearing: (_headingUpNav && heading > 0) ? heading : 0,
             ),
           ),
         );
@@ -530,6 +717,7 @@ class _MapScreenState extends State<MapScreen> {
       await _controller?.animateCamera(
         CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 16.0),
       );
+      unawaited(_checkNearbyPendingPin(pos.latitude, pos.longitude));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -538,42 +726,6 @@ class _MapScreenState extends State<MapScreen> {
       }
     } finally {
       if (mounted) setState(() => _locatingGps = false);
-    }
-  }
-
-  Future<void> _addPinFromGps() async {
-    double? lat;
-    double? lng;
-    double? accuracy;
-
-    setState(() => _locatingGps = true);
-    try {
-      final pos = await _getCurrentPosition();
-      if (pos != null) {
-        lat = pos.latitude;
-        lng = pos.longitude;
-        accuracy = pos.accuracy;
-      }
-    } catch (_) {
-      // Fall back to map center when indoors.
-    } finally {
-      if (mounted) setState(() => _locatingGps = false);
-    }
-
-    final cam = _controller?.cameraPosition?.target;
-    lat ??= cam?.latitude ?? _activeStyle?.pack.centerLat ?? 15.89;
-    lng ??= cam?.longitude ?? _activeStyle?.pack.centerLng ?? 102.63;
-
-    if (!mounted) return;
-    final saved = await PinEditorSheet.show(
-      context,
-      db: widget.db,
-      initialLat: lat,
-      initialLng: lng,
-      initialAccuracy: accuracy,
-    );
-    if (saved == true) {
-      await _loader?.refreshNow();
     }
   }
 
@@ -594,45 +746,181 @@ class _MapScreenState extends State<MapScreen> {
     await _loader?.setVisitStatusFilter(status);
   }
 
-  Future<void> _openZonePicker() async {
-    final picked = await showModalBottomSheet<String?>(
+  String get _activeFilterLabel {
+    final parts = <String>[];
+    if (_selectedVisitStatus == 'PENDING_VISIT') {
+      parts.add('รอเยี่ยม');
+    } else if (_selectedVisitStatus == 'VISITED') {
+      parts.add('เยี่ยมแล้ว');
+    }
+    if (_selectedZone != null) {
+      parts.add(_selectedZone!);
+    }
+    return parts.isEmpty ? 'ตัวกรอง' : parts.join(' · ');
+  }
+
+  bool get _hasActiveFilter => _selectedVisitStatus != null || _selectedZone != null;
+
+  Future<void> _openFilterSheet() async {
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('เลือกโซนที่ต้องการแสดง', style: Theme.of(ctx).textTheme.titleMedium),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final hasFilter = _selectedVisitStatus != null || _selectedZone != null;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ChoiceChip(
-                    label: const Text('ทุกโซน'),
-                    selected: _selectedZone == null,
-                    onSelected: (_) => Navigator.of(ctx).pop('__ALL__'),
+                  Row(
+                    children: [
+                      const Icon(Icons.tune, size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        'ตัวกรองหมุดบนแผนที่',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                      const Spacer(),
+                      if (hasFilter)
+                        TextButton(
+                          onPressed: () async {
+                            setSheetState(() {});
+                            setState(() {
+                              _selectedVisitStatus = null;
+                              _selectedZone = null;
+                            });
+                            await _loader?.setVisitStatusFilter(null);
+                            await _loader?.setZoneFilter(null);
+                          },
+                          child: const Text('ล้างตัวกรอง'),
+                        ),
+                    ],
                   ),
-                  ...kZoneCodes.map(
-                    (z) => ChoiceChip(
-                      label: Text(z),
-                      selected: _selectedZone == z,
-                      onSelected: (_) => Navigator.of(ctx).pop(z),
+                  const SizedBox(height: 10),
+                  Text('สถานะการเยี่ยม', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('ทั้งหมด'),
+                        selected: _selectedVisitStatus == null,
+                        onSelected: (_) async {
+                          await _setVisitStatusFilter(null);
+                          setSheetState(() {});
+                        },
+                      ),
+                      ChoiceChip(
+                        label: const Text('รอเยี่ยม'),
+                        selected: _selectedVisitStatus == 'PENDING_VISIT',
+                        onSelected: (_) async {
+                          await _setVisitStatusFilter('PENDING_VISIT');
+                          setSheetState(() {});
+                        },
+                      ),
+                      ChoiceChip(
+                        label: const Text('เยี่ยมแล้ว'),
+                        selected: _selectedVisitStatus == 'VISITED',
+                        onSelected: (_) async {
+                          await _setVisitStatusFilter('VISITED');
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text('โซนพื้นที่ (Z01–Z23)', style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('ทุกโซน'),
+                            visualDensity: VisualDensity.compact,
+                            selected: _selectedZone == null,
+                            onSelected: (_) async {
+                              setState(() => _selectedZone = null);
+                              await _loader?.setZoneFilter(null);
+                              setSheetState(() {});
+                            },
+                          ),
+                          ...kZoneCodes.map(
+                            (z) => ChoiceChip(
+                              label: Text(z),
+                              visualDensity: VisualDensity.compact,
+                              selected: _selectedZone == z,
+                              onSelected: (_) async {
+                                setState(() => _selectedZone = z);
+                                await _loader?.setZoneFilter(z);
+                                setSheetState(() {});
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
-    if (picked == null) return;
-    final nextZone = picked == '__ALL__' ? null : picked;
-    setState(() => _selectedZone = nextZone);
-    await _loader?.setZoneFilter(nextZone);
+  }
+
+  Future<void> _updateCrosshairAddress(LatLng target) async {
+    final guess = await widget.db.findNearestVillageAddress(target.latitude, target.longitude);
+    if (!mounted || !_crosshairMode) return;
+    if (guess == null || guess.distanceMeters > 8000) {
+      setState(() => _crosshairAddress = null);
+      return;
+    }
+    final parts = <String>[
+      if (guess.villageName.isNotEmpty) guess.villageName,
+      if (guess.moo.isNotEmpty) 'ม.${guess.moo}',
+      if (guess.subdistrict.isNotEmpty) 'ต.${guess.subdistrict}',
+      if (guess.district.isNotEmpty) 'อ.${guess.district}',
+    ];
+    setState(() => _crosshairAddress = parts.join(' '));
+  }
+
+  Future<void> _checkNearbyPendingPin(double lat, double lng) async {
+    const radiusMeters = 300.0;
+    const delta = 0.004; // ~440 m
+    final candidates = await widget.db.getPinsInBounds(
+      south: lat - delta,
+      north: lat + delta,
+      west: lng - delta,
+      east: lng + delta,
+      visitStatus: 'PENDING_VISIT',
+      limit: 20,
+    );
+    HousePin? closest;
+    double bestMeters = double.infinity;
+    for (final p in candidates) {
+      final m = RouteService.haversineKm(lat, lng, p.lat, p.lng) * 1000.0;
+      if (m <= radiusMeters && m < bestMeters) {
+        bestMeters = m;
+        closest = p;
+      }
+    }
+    if (!mounted) return;
+    if (closest == null) {
+      if (_nearbyPendingPin != null) setState(() => _nearbyPendingPin = null);
+      return;
+    }
+    if (closest.id == _dismissedNearbyPinId) return;
+    setState(() => _nearbyPendingPin = (pin: closest!, meters: bestMeters));
   }
 
   Future<void> _showPinBottomSheet(String pinId) async {
@@ -694,6 +982,21 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ],
               ),
+              if (pin.photoPath != null &&
+                  pin.photoPath!.isNotEmpty &&
+                  File(pin.photoPath!).existsSync()) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.file(
+                    File(pin.photoPath!),
+                    height: 130,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    cacheWidth: 640,
+                  ),
+                ),
+              ],
               if (pin.note.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text('หมายเหตุ: ${pin.note}'),
@@ -824,13 +1127,14 @@ class _MapScreenState extends State<MapScreen> {
     return Stack(
       children: [
         MapLibreMap(
-          key: ValueKey('${activeStyle.pack.id}_${widget.packVersion}_sat$_satelliteMode'),
+          key: ValueKey('${activeStyle.pack.id}_${widget.packVersion}_sat${_satelliteMode}_dark$_darkMode'),
           styleString: activeStyle.stylePath,
           initialCameraPosition: CameraPosition(
             target: LatLng(initLat, initLng),
             zoom: initZoom,
           ),
           minMaxZoomPreference: MinMaxZoomPreference(6.0, LowRamConfig.effectiveMaxMapZoom),
+          trackCameraPosition: true,
           myLocationEnabled: _myLocationEnabled,
           tiltGesturesEnabled: false,
           rotateGesturesEnabled: false,
@@ -849,6 +1153,9 @@ class _MapScreenState extends State<MapScreen> {
             if (_activeRoute != null) {
               await _loader?.setRoutePolyline(_activeRoute!.polyline);
             }
+            if (widget.focusRequest?.value != null) {
+              unawaited(_onFocusRequested());
+            }
           },
           onCameraIdle: () {
             _loader?.onCameraIdle();
@@ -856,6 +1163,7 @@ class _MapScreenState extends State<MapScreen> {
               final target = _controller?.cameraPosition?.target;
               if (target != null && mounted) {
                 setState(() => _crosshairTarget = target);
+                unawaited(_updateCrosshairAddress(target));
               }
             }
           },
@@ -916,6 +1224,30 @@ class _MapScreenState extends State<MapScreen> {
                             ),
                           ),
                           IconButton(
+                            tooltip: _headingUpNav
+                                ? 'หมุนตามทิศขับรถ (แตะเพื่อล็อกทิศเหนือ)'
+                                : 'ล็อกทิศเหนือ (แตะเพื่อหมุนตามทิศขับรถ)',
+                            onPressed: () {
+                              setState(() => _headingUpNav = !_headingUpNav);
+                              if (!_headingUpNav && _controller?.cameraPosition != null) {
+                                final pos = _controller!.cameraPosition!;
+                                _controller?.animateCamera(
+                                  CameraUpdate.newCameraPosition(
+                                    CameraPosition(
+                                      target: pos.target,
+                                      zoom: pos.zoom,
+                                      bearing: 0,
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                            icon: Icon(
+                              _headingUpNav ? Icons.explore : Icons.north,
+                              color: Colors.white,
+                            ),
+                          ),
+                          IconButton(
                             tooltip: nav.voiceEnabled ? 'ปิดเสียงนำทาง' : 'เปิดเสียงนำทาง',
                             onPressed: nav.toggleVoice,
                             icon: Icon(
@@ -963,6 +1295,12 @@ class _MapScreenState extends State<MapScreen> {
                             ),
                           ),
                           IconButton(
+                            tooltip: 'ค้นหาด้วยเสียง',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: widget.onVoiceSearch,
+                            icon: const Icon(Icons.mic_none, size: 21),
+                          ),
+                          IconButton(
                             tooltip: 'แพ็คแผนที่ออฟไลน์',
                             visualDensity: VisualDensity.compact,
                             onPressed: widget.onOpenPackManager,
@@ -1005,52 +1343,96 @@ class _MapScreenState extends State<MapScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      _filterChip('ทั้งหมด', _selectedVisitStatus == null, () => _setVisitStatusFilter(null)),
-                      const SizedBox(width: 6),
-                      _filterChip(
-                        'รอเยี่ยม',
-                        _selectedVisitStatus == 'PENDING_VISIT',
-                        () => _setVisitStatusFilter('PENDING_VISIT'),
+                      _mapQuickPill(
+                        icon: Icons.tune,
+                        label: _activeFilterLabel,
+                        selected: _hasActiveFilter,
+                        onTap: _openFilterSheet,
                       ),
-                      const SizedBox(width: 6),
-                      _filterChip(
-                        'เยี่ยมแล้ว',
-                        _selectedVisitStatus == 'VISITED',
-                        () => _setVisitStatusFilter('VISITED'),
-                      ),
-                      const SizedBox(width: 6),
-                      ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.filter_alt_outlined, size: 16),
-                        label: Text(_selectedZone == null ? 'โซน: ทั้งหมด ▾' : 'โซน: $_selectedZone ▾'),
-                        onPressed: _openZonePicker,
-                      ),
-                      const SizedBox(width: 6),
-                      FilterChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.place_outlined, size: 16),
-                        label: const Text('จุดสำคัญ'),
+                      const SizedBox(width: 8),
+                      _mapQuickPill(
+                        icon: _showPois ? Icons.place : Icons.place_outlined,
+                        label: 'จุดสำคัญ',
                         selected: _showPois,
-                        onSelected: (_) => _toggleShowPois(),
+                        onTap: _toggleShowPois,
                       ),
-                      const SizedBox(width: 6),
-                      FilterChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.satellite_alt_outlined, size: 16),
-                        label: const Text('ดาวเทียม'),
-                        selected: _satelliteMode,
-                        onSelected: (_) => _toggleSatelliteMode(),
+                      const SizedBox(width: 8),
+                      _mapQuickPill(
+                        icon: _satelliteMode
+                            ? Icons.satellite_alt
+                            : _darkMode
+                                ? Icons.dark_mode
+                                : Icons.layers_outlined,
+                        label: _mapLayerPillLabel,
+                        selected: _satelliteMode || _darkMode,
+                        onTap: _openMapLayersSheet,
                       ),
-                      const SizedBox(width: 6),
-                      ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.route_outlined, size: 16),
-                        label: const Text('วิ่งหลายหลัง'),
-                        onPressed: _openMultiStopPlanner,
+                      const SizedBox(width: 8),
+                      _mapQuickPill(
+                        icon: Icons.route_outlined,
+                        label: 'หลายหลัง',
+                        selected: _activeMultiStops != null,
+                        onTap: _openMultiStopPlanner,
                       ),
                     ],
                   ),
                 ),
+                if (_nearbyPendingPin != null && !_crosshairMode) ...[
+                  const SizedBox(height: 8),
+                  Material(
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(14),
+                    color: Colors.amber.shade100,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(Icons.notifications_active_outlined,
+                              size: 18, color: Colors.amber.shade900),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'ใกล้หมุดรอเยี่ยม: บ้านเลขที่ ${_nearbyPendingPin!.pin.houseNo}'
+                              '${_nearbyPendingPin!.pin.moo.isNotEmpty ? ' ม.${_nearbyPendingPin!.pin.moo}' : ''}'
+                              ' (${_nearbyPendingPin!.meters.round()} ม.)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.amber.shade900,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: () {
+                              final p = _nearbyPendingPin!.pin;
+                              _showPinBottomSheet(p.id);
+                            },
+                            child: const Text('เปิดดู'),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 16,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            onPressed: () {
+                              setState(() {
+                                _dismissedNearbyPinId = _nearbyPendingPin?.pin.id;
+                                _nearbyPendingPin = null;
+                              });
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (!activeStyle.hasOfflineTiles)
                   Card(
                     margin: const EdgeInsets.only(top: 6),
@@ -1262,6 +1644,17 @@ class _MapScreenState extends State<MapScreen> {
                       style: Theme.of(context).textTheme.bodySmall,
                       textAlign: TextAlign.center,
                     ),
+                    if (_crosshairAddress != null && _crosshairAddress!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'ใกล้: $_crosshairAddress',
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -1291,59 +1684,79 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
         ] else ...[
-          // Bottom-left compact status & legend pill
+          // Bottom row: legend pill on left + My Location & Pin FABs on right (never overlaps)
           Positioned(
             left: 12,
-            bottom: 16,
-            child: Material(
-              elevation: 2,
-              borderRadius: BorderRadius.circular(16),
-              color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.92),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _isCapped ? '$_visiblePinCount+ หมุด' : '$_visiblePinCount หมุด',
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    const SizedBox(width: 8),
-                    _dot(const Color(0xFF0277BD)),
-                    const Text(' รอเยี่ยม ', style: TextStyle(fontSize: 11)),
-                    _dot(const Color(0xFF2E7D32)),
-                    const Text(' เยี่ยมแล้ว ', style: TextStyle(fontSize: 11)),
-                    _dot(const Color(0xFFF57C00)),
-                    const Text(' รอซิงก์', style: TextStyle(fontSize: 11)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          // Bottom-right thumb-friendly controls: My Location + Crosshair Pin Drop
-          Positioned(
             right: 16,
             bottom: 16,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                FloatingActionButton.small(
-                  heroTag: 'my_location_fab',
-                  tooltip: 'ตำแหน่งของฉัน (GPS)',
-                  onPressed: _locatingGps ? null : _goToMyLocation,
-                  backgroundColor: Theme.of(context).colorScheme.surface,
-                  foregroundColor: _myLocationEnabled
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.onSurface,
-                  child: const Icon(Icons.my_location),
+                Flexible(
+                  child: Material(
+                    elevation: 2,
+                    borderRadius: BorderRadius.circular(14),
+                    color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.92),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 3,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            _isCapped ? '$_visiblePinCount+ หมุด' : '$_visiblePinCount หมุด',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _dot(const Color(0xFF0277BD)),
+                              const Text(' รอเยี่ยม', style: TextStyle(fontSize: 11)),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _dot(const Color(0xFF2E7D32)),
+                              const Text(' เยี่ยมแล้ว', style: TextStyle(fontSize: 11)),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _dot(const Color(0xFFF57C00)),
+                              const Text(' รอซิงก์', style: TextStyle(fontSize: 11)),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 10),
-                FloatingActionButton.extended(
-                  heroTag: 'add_pin_crosshair_fab',
-                  onPressed: _enterCrosshairMode,
-                  icon: const Icon(Icons.add_location_alt),
-                  label: const Text('ปักหมุด'),
+                const SizedBox(width: 10),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    FloatingActionButton.small(
+                      heroTag: 'my_location_fab',
+                      tooltip: 'ตำแหน่งของฉัน (GPS)',
+                      onPressed: _locatingGps ? null : _goToMyLocation,
+                      backgroundColor: Theme.of(context).colorScheme.surface,
+                      foregroundColor: _myLocationEnabled
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.onSurface,
+                      child: const Icon(Icons.my_location),
+                    ),
+                    const SizedBox(height: 10),
+                    FloatingActionButton.extended(
+                      heroTag: 'add_pin_crosshair_fab',
+                      onPressed: _enterCrosshairMode,
+                      icon: const Icon(Icons.add_location_alt),
+                      label: const Text('ปักหมุด'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1353,12 +1766,41 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    return ChoiceChip(
-      label: Text(label),
-      visualDensity: VisualDensity.compact,
-      selected: selected,
-      onSelected: (_) => onTap(),
+  Widget _mapQuickPill({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = selected ? scheme.primary : scheme.surface;
+    final fg = selected ? scheme.onPrimary : scheme.onSurface;
+    return Material(
+      elevation: 2,
+      borderRadius: BorderRadius.circular(20),
+      color: bg,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

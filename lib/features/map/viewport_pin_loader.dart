@@ -52,7 +52,7 @@ class ViewportPinLoader {
   int _loadSeq = 0;
   String? _zoneFilter;
   String? _visitStatusFilter;
-  bool _showPois = false;
+  bool _showPois = true;
 
   String? get zoneFilter => _zoneFilter;
   String? get visitStatusFilter => _visitStatusFilter;
@@ -193,11 +193,11 @@ class ViewportPinLoader {
           '#6d4c41',
           '#00838f',
         ],
-        circleRadius: 5.5,
+        circleRadius: 6.0,
         circleStrokeColor: '#ffffff',
         circleStrokeWidth: 1.5,
       ),
-      minzoom: 12.5,
+      minzoom: 10.5,
     );
 
     await _controller.addSymbolLayer(
@@ -213,7 +213,7 @@ class ViewportPinLoader {
         textHaloWidth: 1.4,
         textOptional: true,
       ),
-      minzoom: 13.8,
+      minzoom: 12.5,
     );
 
     await _controller.addSource(
@@ -344,14 +344,14 @@ class ViewportPinLoader {
     if (_disposed || seq != _loadSeq) return;
 
     if (_showPois) {
-      final zoom = _controller.cameraPosition?.zoom ?? 12.0;
-      if (zoom >= 12.5) {
+      final zoom = _controller.cameraPosition?.zoom ?? _estimateZoomFromBounds(west, east);
+      if (zoom >= 10.5) {
         final pois = await _db.getPoisInBounds(
           south: south,
           west: west,
           north: north,
           east: east,
-          limit: 150,
+          limit: LowRamConfig.highRamMode ? 350 : 180,
         );
         if (!_disposed && seq == _loadSeq) {
           await _controller.setGeoJsonSource(poiSourceId, landmarksToGeoJson(pois));
@@ -472,6 +472,14 @@ class ViewportPinLoader {
           )
           .toList(growable: false),
     };
+  }
+
+  /// Estimates an approximate Web Mercator zoom level from the visible
+  /// longitude span as a fallback when `controller.cameraPosition` is null.
+  static double _estimateZoomFromBounds(double west, double east) {
+    final span = (east - west).abs();
+    if (span <= 0.0001) return 16.0;
+    return (log(360.0 / span) / ln2).clamp(1.0, 20.0);
   }
 
   void dispose() {

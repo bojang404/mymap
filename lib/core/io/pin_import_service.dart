@@ -115,13 +115,51 @@ class PinImportService {
       throw UnsupportedError('ไม่รองรับไฟล์นามสกุล $ext (รองรับ .kmz, .kml, .csv)');
     }
 
+    final enriched = await enrichMissingAddresses(parsed.pins);
     final existingPins = await _db.getAllActivePins();
     return deduplicate(
       fileName: p.basename(file.path),
-      incoming: parsed.pins,
+      incoming: enriched,
       existing: existingPins,
       skippedInvalidCoords: parsed.skipped,
     );
+  }
+
+  /// Auto-fills missing `subdistrict` / `district` (and nearby `moo`) using
+  /// offline reverse-geocoding against `place_landmarks` for KML/KMZ/CSV rows
+  /// that only contain a house number + coordinates.
+  Future<List<ImportedPin>> enrichMissingAddresses(List<ImportedPin> pins) async {
+    if (pins.isEmpty) return pins;
+    final out = <ImportedPin>[];
+    for (final pin in pins) {
+      if (pin.subdistrict.isNotEmpty && pin.district.isNotEmpty) {
+        out.add(pin);
+        continue;
+      }
+      final guess = await _db.findNearestVillageAddress(pin.lat, pin.lng);
+      if (guess == null || guess.distanceMeters > 8000) {
+        out.add(pin);
+        continue;
+      }
+      out.add(
+        ImportedPin(
+          id: pin.id,
+          houseNo: pin.houseNo,
+          moo: (pin.moo.isEmpty && guess.distanceMeters <= 1500) ? guess.moo : pin.moo,
+          roadOrSoi: pin.roadOrSoi,
+          subdistrict: pin.subdistrict.isNotEmpty ? pin.subdistrict : guess.subdistrict,
+          district: pin.district.isNotEmpty ? pin.district : guess.district,
+          province: pin.province,
+          zoneCode: pin.zoneCode,
+          refCode: pin.refCode,
+          lat: pin.lat,
+          lng: pin.lng,
+          visitStatus: pin.visitStatus,
+          note: pin.note,
+        ),
+      );
+    }
+    return out;
   }
 
   ({List<ImportedPin> pins, int skipped}) parseKmzBytes(List<int> bytes) {
@@ -180,6 +218,9 @@ class PinImportService {
       final rawName = el.findAllElements('name').firstOrNull?.innerText.trim() ?? '';
       final desc = el.findAllElements('description').firstOrNull?.innerText.trim() ?? '';
       final parsedName = _extractHouseAndMoo(rawName);
+      final combinedText = '$rawName $desc';
+      final guessedSub = RegExp(r'(?:ต\.|ตำบล)\s*([^\s,()]+)').firstMatch(combinedText)?.group(1)?.trim() ?? '';
+      final guessedDist = RegExp(r'(?:อ\.|อำเภอ)\s*([^\s,()]+)').firstMatch(combinedText)?.group(1)?.trim() ?? '';
 
       pins.add(
         ImportedPin(
@@ -187,8 +228,8 @@ class PinImportService {
           houseNo: extData['house_no']?.isNotEmpty == true ? extData['house_no']! : parsedName.houseNo,
           moo: extData['moo']?.isNotEmpty == true ? extData['moo']! : parsedName.moo,
           roadOrSoi: extData['road_or_soi'] ?? '',
-          subdistrict: extData['subdistrict'] ?? '',
-          district: extData['district'] ?? '',
+          subdistrict: extData['subdistrict']?.isNotEmpty == true ? extData['subdistrict']! : guessedSub,
+          district: extData['district']?.isNotEmpty == true ? extData['district']! : guessedDist,
           province: extData['province']?.isNotEmpty == true ? extData['province']! : 'ขอนแก่น',
           zoneCode: _emptyToNull(extData['zone_code']),
           refCode: _emptyToNull(extData['ref_code']),

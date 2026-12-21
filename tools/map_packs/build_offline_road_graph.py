@@ -33,6 +33,13 @@ AREAS: dict[str, tuple[float, float, float, float, Path]] = {
         103.20,
         Path(__file__).resolve().parents[2] / "build_map_packs" / "kk_province_roads.json.gz",
     ),
+    "th_northeast": (
+        14.10,
+        100.80,
+        18.50,
+        105.70,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_northeast_roads.json.gz",
+    ),
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -78,7 +85,22 @@ def fetch_overpass(area: str, south: float, west: float, north: float, east: flo
         print(f"[cache] Using {cache_json} ({cache_json.stat().st_size / (1024 * 1024):.2f} MB)")
         return json.loads(cache_json.read_text(encoding="utf-8"))
 
-    hw_regex = "^(" + "|".join(HIGHWAY_PROFILE.keys()) + ")$"
+    if area == "th_northeast":
+        hw_keys = [
+            "motorway",
+            "motorway_link",
+            "trunk",
+            "trunk_link",
+            "primary",
+            "primary_link",
+            "secondary",
+            "secondary_link",
+            "tertiary",
+            "tertiary_link",
+        ]
+    else:
+        hw_keys = list(HIGHWAY_PROFILE.keys())
+    hw_regex = "^(" + "|".join(hw_keys) + ")$"
     query = (
         f"[out:json][timeout:180];"
         f'way["highway"~"{hw_regex}"]({south},{west},{north},{east});'

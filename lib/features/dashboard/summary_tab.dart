@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/update/app_update_service.dart';
 
 /// Field summary dashboard showing visit progress, sync queue health,
 /// per-district progress bars, and quick access to import/export/sync tools.
@@ -12,6 +15,7 @@ class SummaryTab extends StatelessWidget {
     required this.onSyncNow,
     required this.onImportFile,
     required this.onExportKml,
+    required this.onExportCsv,
     required this.onOpenMapPacks,
     required this.onOpenSyncSettings,
   });
@@ -21,6 +25,7 @@ class SummaryTab extends StatelessWidget {
   final VoidCallback onSyncNow;
   final VoidCallback onImportFile;
   final VoidCallback onExportKml;
+  final VoidCallback onExportCsv;
   final VoidCallback onOpenMapPacks;
   final VoidCallback onOpenSyncSettings;
 
@@ -163,6 +168,41 @@ class SummaryTab extends StatelessWidget {
                   ),
                   const Divider(height: 1),
                   ListTile(
+                    leading: const Icon(Icons.table_chart_outlined),
+                    title: const Text('ส่งออกตาราง CSV (เปิดใน Excel)'),
+                    subtitle: const Text('รองรับภาษาไทย UTF-8 BOM ส่งออกรายงานภาคสนามได้ทันที'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: onExportCsv,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.content_copy_outlined),
+                    title: const Text('คัดลอกสรุปยอดส่ง LINE (1 แตะ)'),
+                    subtitle: const Text('คัดลอกข้อความสรุปความคืบหน้าแยกตามอำเภอ'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final dateStr =
+                          '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year + 543}';
+                      final lines = <String>[
+                        'สรุปงานภาคสนาม MyMap ($dateStr)',
+                        'ทั้งหมด: $total หลัง | เยี่ยมแล้ว: $visited | รอเยี่ยม: $pendingVisit',
+                        if (pendingSync > 0) 'รอซิงก์ขึ้นระบบ: $pendingSync รายการ',
+                        if (districtEntries.isNotEmpty) '',
+                        ...districtEntries.map(
+                          (e) => '- อ.${e.key}: เยี่ยมแล้ว ${e.value.visited}/${e.value.total} หลัง',
+                        ),
+                      ];
+                      await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('คัดลอกรายงานสรุปยอดแล้ว — วางส่งใน LINE ได้ทันที')),
+                        );
+                      }
+                    },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
                     leading: const Icon(Icons.layers_outlined),
                     title: const Text('จัดการแพ็คแผนที่ออฟไลน์'),
                     subtitle: const Text('ขอนแก่น 8 อำเภอ (หลัก) / ทั้งจังหวัด / 6 ภาคของไทย'),
@@ -177,12 +217,141 @@ class SummaryTab extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: onOpenSyncSettings,
                   ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.system_update_outlined),
+                    title: const Text('ตรวจสอบอัปเดตเวอร์ชันใหม่ (GitHub)'),
+                    subtitle: const Text('เวอร์ชันปัจจุบัน v${AppUpdateService.defaultCurrentVersion}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _checkForUpdates(context),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('เกี่ยวกับแอป MyMap และเครดิตข้อมูล'),
+                    subtitle: const Text('พัฒนาโดย @bojang (neo.bojang@gmail.com)'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _showAboutDialog(context),
+                  ),
                 ],
               ),
             ),
           ],
         );
       },
+    );
+  }
+
+  Future<void> _checkForUpdates(BuildContext context) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('กำลังตรวจสอบเวอร์ชันล่าสุดจาก GitHub...'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+    final info = await AppUpdateService().checkForUpdate();
+    if (!context.mounted) return;
+    if (info == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ไม่สามารถตรวจสอบอัปเดตได้ (กรุณาเชื่อมต่ออินเทอร์เน็ต)')),
+      );
+      return;
+    }
+    if (!info.hasUpdate) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('คุณใช้งานเวอร์ชันล่าสุดแล้ว (v${info.currentVersion})')),
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('พบเวอร์ชันใหม่ v${info.latestVersion}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('เวอร์ชันปัจจุบัน: v${info.currentVersion}'),
+              const SizedBox(height: 8),
+              if (info.releaseNotes.isNotEmpty)
+                Text(
+                  info.releaseNotes.length > 400
+                      ? '${info.releaseNotes.substring(0, 400)}...'
+                      : info.releaseNotes,
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('ไว้ทีหลัง')),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final uri = Uri.parse(info.apkDownloadUrl ?? info.releaseUrl);
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            },
+            icon: const Icon(Icons.download, size: 18),
+            label: const Text('ดาวน์โหลดอัปเดต'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAboutDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.map, color: Colors.teal),
+            SizedBox(width: 8),
+            Text('MyMap'),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'เวอร์ชัน v${AppUpdateService.defaultCurrentVersion} (org.phnc.mymap)',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text('พัฒนาโดย: @bojang (neo.bojang@gmail.com)'),
+              const SizedBox(height: 12),
+              Text(
+                'เครดิตข้อมูลแผนที่และพิกัด (Attribution)',
+                style: Theme.of(ctx).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '• © OpenStreetMap contributors (แผนที่ออฟไลน์และกราฟถนน)\n'
+                '• HDX / HOTOSM (หมู่บ้าน ตำบล อำเภอ และสถานที่สำคัญ)\n'
+                '• Esri World Imagery (ภาพถ่ายดาวเทียม)\n'
+                '• Longdo Map API (ค้นหาที่อยู่และสถานที่ออนไลน์)',
+                style: TextStyle(fontSize: 12.5, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final uri = Uri.parse('https://github.com/${AppUpdateService.defaultRepo}');
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
+            },
+            child: const Text('เปิด GitHub'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('ปิด'),
+          ),
+        ],
+      ),
     );
   }
 

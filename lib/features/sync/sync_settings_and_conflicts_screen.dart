@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
+import '../../core/search/longdo_search_service.dart';
 import '../../core/sync/sync_service.dart';
 
 /// Settings screen for configuring the Google Apps Script Web App URL / API key,
@@ -23,6 +24,7 @@ class SyncSettingsScreen extends StatefulWidget {
 
   static const metaWebAppUrl = 'sync_webapp_url';
   static const metaApiKey = 'sync_api_key';
+  static const metaLongdoApiKey = 'longdo_api_key';
 
   @override
   State<SyncSettingsScreen> createState() => _SyncSettingsScreenState();
@@ -31,6 +33,7 @@ class SyncSettingsScreen extends StatefulWidget {
 class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   final _urlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
+  final _longdoKeyCtrl = TextEditingController();
   final Map<String, SyncConflict> _conflicts = {};
 
   bool _loading = true;
@@ -51,6 +54,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   void dispose() {
     _urlCtrl.dispose();
     _apiKeyCtrl.dispose();
+    _longdoKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -59,6 +63,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     try {
       final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
       final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
+      final savedLongdo = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
       final lastPull = await widget.db.getSyncMeta('last_pull_cursor');
       final pending = await widget.db.getPendingSyncPins(limit: 500);
       final conflicts = await widget.db.getConflictedPins();
@@ -71,6 +76,9 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
         _apiKeyCtrl.text = (savedKey != null && savedKey.isNotEmpty)
             ? savedKey
             : widget.defaultApiKey;
+        _longdoKeyCtrl.text = (savedLongdo != null && savedLongdo.isNotEmpty)
+            ? savedLongdo
+            : kLongdoApiKey;
         _lastPull = (lastPull != null && lastPull.isNotEmpty) ? lastPull : 'ยังไม่เคยดึงข้อมูล';
         _pendingCount = pending.length;
         _conflictedPins = conflicts;
@@ -83,9 +91,10 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   Future<void> _saveSettings() async {
     await widget.db.setSyncMeta(SyncSettingsScreen.metaWebAppUrl, _urlCtrl.text.trim());
     await widget.db.setSyncMeta(SyncSettingsScreen.metaApiKey, _apiKeyCtrl.text.trim());
+    await widget.db.setSyncMeta(SyncSettingsScreen.metaLongdoApiKey, _longdoKeyCtrl.text.trim());
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('บันทึกการตั้งค่าซิงก์แล้ว')),
+        const SnackBar(content: Text('บันทึกการตั้งค่าแล้ว')),
       );
     }
   }
@@ -186,6 +195,15 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                   obscureText: true,
                   decoration: const InputDecoration(
                     labelText: 'SYNC_API_KEY (ถ้าตั้งไว้ใน Apps Script)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _longdoKeyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Longdo Map API Key (ค้นหาบ้านเลขที่/สถานที่ออนไลน์)',
+                    hintText: 'วาง API Key จาก map.longdo.com (แก้ไขได้ตลอด)',
                     border: OutlineInputBorder(),
                   ),
                 ),

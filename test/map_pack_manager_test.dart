@@ -91,6 +91,18 @@ void main() {
     final writtenStyle = jsonDecode(await File(after.stylePath).readAsString()) as Map<String, dynamic>;
     final osmLocal = (writtenStyle['sources'] as Map)['osm_local'] as Map;
     expect(osmLocal['url'], 'mbtiles://${fakeMbtiles.path}');
+
+    // Offline Night/Dark mode re-skins background to #141923 using the same mbtiles
+    final dark = await manager.prepareActiveStyle(
+      darkMode: true,
+      rawCatalogOverride: catalogJson,
+      rawStyleTemplateOverride: styleTemplateJson,
+    );
+    final darkJson = jsonDecode(await File(dark.stylePath).readAsString()) as Map<String, dynamic>;
+    final bgLayer = (darkJson['layers'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((l) => l['type'] == 'background');
+    expect((bgLayer['paint'] as Map)['background-color'], '#141923');
   });
 
   test('downloadPack streams to disk, verifies SHA-256, and cleans up on mismatch', () async {

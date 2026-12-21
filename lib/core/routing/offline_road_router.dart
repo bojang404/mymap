@@ -32,6 +32,7 @@ class OfflineRoadRouter {
 
   static const String assetPath = 'assets/map_packs/kk_8districts_roads.json.gz';
   static const String provinceAddonFileName = 'kk_province_roads.json.gz';
+  static const String isanAddonFileName = 'th_northeast_roads.json.gz';
 
   Future<RouteEstimate?> findRoute({
     required double fromLat,
@@ -41,37 +42,59 @@ class OfflineRoadRouter {
     Uint8List? gzipBytesOverride,
   }) async {
     try {
-      final Uint8List bytes;
       if (gzipBytesOverride != null) {
-        bytes = gzipBytesOverride;
-      } else {
-        Uint8List? addonBytes;
-        try {
-          final docs = await getApplicationDocumentsDirectory();
-          final addonFile = File(p.join(docs.path, 'map_packs', provinceAddonFileName));
-          if (await addonFile.exists() && await addonFile.length() > 1000) {
-            addonBytes = await addonFile.readAsBytes();
-          }
-        } catch (_) {}
+        return await compute(
+          _solveOfflineRouteInIsolate,
+          _OfflineRouteRequest(
+            gzipBytes: gzipBytesOverride,
+            fromLat: fromLat,
+            fromLng: fromLng,
+            toLat: toLat,
+            toLng: toLng,
+          ),
+        );
+      }
 
-        if (addonBytes != null) {
-          bytes = addonBytes;
-        } else {
-          final data = await rootBundle.load(assetPath);
-          bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      // Build ordered candidate road graphs:
+      // 1) Khon Kaen 26-district detailed pack (if installed)
+      // 2) Bundled Khon Kaen 8-district detailed pack
+      // 3) Northeast Thailand (Isan 20-province) highway pack (if installed)
+      final candidates = <Uint8List>[];
+      Directory? packsDir;
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        packsDir = Directory(p.join(docs.path, 'map_packs'));
+      } catch (_) {}
+
+      Future<void> tryAddFile(String name) async {
+        if (packsDir == null) return;
+        final f = File(p.join(packsDir.path, name));
+        if (await f.exists() && await f.length() > 1000) {
+          candidates.add(await f.readAsBytes());
         }
       }
 
-      return compute(
-        _solveOfflineRouteInIsolate,
-        _OfflineRouteRequest(
-          gzipBytes: bytes,
-          fromLat: fromLat,
-          fromLng: fromLng,
-          toLat: toLat,
-          toLng: toLng,
-        ),
-      );
+      await tryAddFile(provinceAddonFileName);
+      try {
+        final data = await rootBundle.load(assetPath);
+        candidates.add(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      } catch (_) {}
+      await tryAddFile(isanAddonFileName);
+
+      for (final bytes in candidates) {
+        final result = await compute(
+          _solveOfflineRouteInIsolate,
+          _OfflineRouteRequest(
+            gzipBytes: bytes,
+            fromLat: fromLat,
+            fromLng: fromLng,
+            toLat: toLat,
+            toLng: toLng,
+          ),
+        );
+        if (result != null) return result;
+      }
+      return null;
     } catch (_) {
       return null;
     }

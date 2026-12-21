@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -96,16 +97,80 @@ class GoogleMapsIoService {
       return (double.parse(dMatch.group(1)!), double.parse(dMatch.group(2)!));
     }
     final uri = Uri.tryParse(decoded);
-    final q = uri?.queryParameters['q'] ?? uri?.queryParameters['query'];
-    if (q != null) {
-      final qMatch = _latLngPattern.firstMatch(q);
-      if (qMatch != null) {
-        return (double.parse(qMatch.group(1)!), double.parse(qMatch.group(2)!));
+    for (final key in const ['q', 'query', 'viewpoint', 'cbll', 'll']) {
+      final param = uri?.queryParameters[key];
+      if (param != null) {
+        final qMatch = _latLngPattern.firstMatch(param);
+        if (qMatch != null) {
+          return (double.parse(qMatch.group(1)!), double.parse(qMatch.group(2)!));
+        }
       }
     }
     final atMatch = RegExp(r'@(-?\d+\.\d+),(-?\d+\.\d+)').firstMatch(decoded);
     if (atMatch != null) {
       return (double.parse(atMatch.group(1)!), double.parse(atMatch.group(2)!));
+    }
+    final svParamMatch = RegExp(r'(?:viewpoint|cbll|ll)=(-?\d+\.\d+),(-?\d+\.\d+)').firstMatch(decoded);
+    if (svParamMatch != null) {
+      return (double.parse(svParamMatch.group(1)!), double.parse(svParamMatch.group(2)!));
+    }
+    return null;
+  }
+
+  /// Resolves coordinates from shared text or a Google Maps / Street View link,
+  /// following HTTP redirects for shortened `maps.app.goo.gl` / `goo.gl/maps` URLs.
+  Future<(double lat, double lng)?> resolveCoordsFromSharedText(
+    String rawText, {
+    Dio? dio,
+  }) async {
+    final direct = parseCoordsFromUrl(rawText);
+    if (direct != null) return direct;
+
+    final urlMatch = RegExp(r'https?://[^\s]+').firstMatch(rawText);
+    if (urlMatch == null) return null;
+    var currentUrl = urlMatch.group(0)!;
+    final low = currentUrl.toLowerCase();
+    if (!low.contains('goo.gl') && !low.contains('g.co') && !low.contains('google.com/maps')) {
+      return null;
+    }
+
+    final client = dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 6),
+            followRedirects: false,
+            validateStatus: (code) => code != null && code < 500,
+          ),
+        );
+
+    for (var hop = 0; hop < 5; hop++) {
+      try {
+        final resp = await client.get<dynamic>(
+          currentUrl,
+          options: Options(
+            followRedirects: false,
+            responseType: ResponseType.plain,
+            validateStatus: (code) => code != null && code < 500,
+          ),
+        );
+        final loc = resp.headers.value('location');
+        if (loc != null && loc.isNotEmpty) {
+          final resolved = Uri.parse(currentUrl).resolve(loc).toString();
+          final coords = parseCoordsFromUrl(resolved);
+          if (coords != null) return coords;
+          currentUrl = resolved;
+          continue;
+        }
+        // Some Google redirect pages embed the target URL in HTML body
+        if (resp.data is String) {
+          final bodyCoords = parseCoordsFromUrl(resp.data as String);
+          if (bodyCoords != null) return bodyCoords;
+        }
+        break;
+      } catch (_) {
+        break;
+      }
     }
     return null;
   }

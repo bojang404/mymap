@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../config/low_ram_config.dart';
+import '../search/smart_search_helper.dart';
 
 part 'app_database.g.dart';
 
@@ -152,25 +153,57 @@ class AppDatabase extends _$AppDatabase {
     ''');
   }
 
+  /// Smart multi-token search across house_no, moo, road_or_soi, subdistrict,
+  /// district, and note — supports Thai abbreviations ("ม.4", "ต.เมืองพล") and
+  /// order-independent multi-word queries ("123 ม.4 เมืองพล").
   Future<List<HousePin>> searchPins(String rawQuery, {int limit = LowRamConfig.searchLimit}) async {
-    final q = rawQuery.trim();
-    if (q.isEmpty) return [];
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty) return [];
 
-    final ftsQuery = q
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .map((t) => '"${t.replaceAll('"', '""')}"*')
-        .join(' ');
+    final groups = SmartSearchHelper.expandTokenGroups(trimmed);
+    if (groups.isEmpty) return [];
+
+    // Try fast FTS5 first for single-token plain queries
+    if (groups.length == 1 && groups.first.length == 1) {
+      final ftsQuery = '"${trimmed.replaceAll('"', '""')}"*';
+      final ftsRows = await customSelect(
+        '''
+        SELECT hp.* FROM house_pins hp
+        JOIN house_pins_fts fts ON fts.rowid = hp.rowid
+        WHERE house_pins_fts MATCH ? AND hp.deleted_at IS NULL
+        ORDER BY bm25(house_pins_fts)
+        LIMIT ?
+        ''',
+        variables: [Variable.withString(ftsQuery), Variable.withInt(limit)],
+        readsFrom: {housePins},
+      ).get();
+      if (ftsRows.isNotEmpty) {
+        return ftsRows.map((r) => housePins.map(r.data)).toList();
+      }
+    }
+
+    const haystack =
+        "(hp.house_no || ' ม.' || hp.moo || ' ' || hp.road_or_soi || ' ต.' || hp.subdistrict || ' อ.' || hp.district || ' ' || hp.note)";
+    final whereClauses = <String>['hp.deleted_at IS NULL'];
+    final vars = <Variable<Object>>[];
+    for (final group in groups) {
+      final orParts = <String>[];
+      for (final term in group) {
+        orParts.add('$haystack LIKE ?');
+        vars.add(Variable.withString('%$term%'));
+      }
+      whereClauses.add('(${orParts.join(' OR ')})');
+    }
+    vars.add(Variable.withInt(limit));
 
     final rows = await customSelect(
       '''
       SELECT hp.* FROM house_pins hp
-      JOIN house_pins_fts fts ON fts.rowid = hp.rowid
-      WHERE house_pins_fts MATCH ? AND hp.deleted_at IS NULL
-      ORDER BY bm25(house_pins_fts)
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY hp.updated_at DESC
       LIMIT ?
       ''',
-      variables: [Variable.withString(ftsQuery), Variable.withInt(limit)],
+      variables: vars,
       readsFrom: {housePins},
     ).get();
 
@@ -310,11 +343,15 @@ class AppDatabase extends _$AppDatabase {
   Future<List<PlaceLandmark>> searchLandmarks(
     String rawQuery, {
     String? category,
+    double? nearLat,
+    double? nearLng,
     int limit = LowRamConfig.searchLimit,
   }) async {
     final q = rawQuery.trim();
     final cat = (category == null || category.isEmpty) ? null : category;
     if (q.isEmpty && cat == null) return [];
+
+    final sortByDistance = cat != null && nearLat != null && nearLng != null;
 
     String categorySql(String alias) {
       if (cat == null) return '';
@@ -329,64 +366,85 @@ class AppDatabase extends _$AppDatabase {
       return [Variable.withString(cat)];
     }
 
+    // Approximate squared distance in degrees adjusted by cos^2(16°) ≈ 0.923 for Thailand.
+    const distOrderSql =
+        '((pl.lat - ?) * (pl.lat - ?) + (pl.lng - ?) * (pl.lng - ?) * 0.923) ASC';
+
+    List<Variable<Object>> distVars() => sortByDistance
+        ? [
+            Variable.withReal(nearLat),
+            Variable.withReal(nearLat),
+            Variable.withReal(nearLng),
+            Variable.withReal(nearLng),
+          ]
+        : const [];
+
     if (q.isEmpty) {
+      final orderSql = sortByDistance ? distOrderSql : 'pl.name ASC';
       final rows = await customSelect(
         '''
         SELECT * FROM place_landmarks pl
         WHERE 1=1${categorySql('pl')}
-        ORDER BY pl.name ASC
+        ORDER BY $orderSql
         LIMIT ?
         ''',
-        variables: [...categoryVars(), Variable.withInt(limit)],
+        variables: [...categoryVars(), ...distVars(), Variable.withInt(limit)],
         readsFrom: {placeLandmarks},
       ).get();
       return rows.map((r) => placeLandmarks.map(r.data)).toList();
     }
 
-    // Use FTS5 prefix match first, plus LIKE fallback for Thai substrings without spaces.
-    final ftsQuery = q
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .map((t) => '"${t.replaceAll('"', '""')}"*')
-        .join(' ');
+    // Smart multi-token + Thai synonym search with prefix boost & proximity tie-break.
+    final groups = SmartSearchHelper.expandTokenGroups(q);
+    if (groups.isEmpty) return [];
 
-    final ftsRows = await customSelect(
-      '''
-      SELECT pl.* FROM place_landmarks pl
-      JOIN place_landmarks_fts fts ON fts.rowid = pl.rowid
-      WHERE place_landmarks_fts MATCH ?${categorySql('pl')}
-      ORDER BY bm25(place_landmarks_fts)
-      LIMIT ?
-      ''',
-      variables: [
-        Variable.withString(ftsQuery),
-        ...categoryVars(),
-        Variable.withInt(limit),
-      ],
-      readsFrom: {placeLandmarks},
-    ).get();
-
-    if (ftsRows.isNotEmpty) {
-      return ftsRows.map((r) => placeLandmarks.map(r.data)).toList();
+    final whereParts = <String>['1=1${categorySql('pl')}'];
+    final vars = <Variable<Object>>[...categoryVars()];
+    for (final group in groups) {
+      final orParts = <String>[];
+      for (final term in group) {
+        orParts.add('(pl.name LIKE ? OR pl.name_en LIKE ?)');
+        final pat = '%$term%';
+        vars.add(Variable.withString(pat));
+        vars.add(Variable.withString(pat));
+      }
+      whereParts.add('(${orParts.join(' OR ')})');
     }
 
-    final likePattern = '%$q%';
-    final likeRows = await customSelect(
+    String orderSql;
+    if (sortByDistance) {
+      orderSql = distOrderSql;
+      vars.addAll(distVars());
+    } else if (nearLat != null && nearLng != null) {
+      orderSql =
+          'CASE WHEN pl.name LIKE ? OR pl.name_en LIKE ? THEN 0 ELSE 1 END ASC, $distOrderSql';
+      final prefixPat = '${groups.first.first}%';
+      vars.add(Variable.withString(prefixPat));
+      vars.add(Variable.withString(prefixPat));
+      vars.add(Variable.withReal(nearLat));
+      vars.add(Variable.withReal(nearLat));
+      vars.add(Variable.withReal(nearLng));
+      vars.add(Variable.withReal(nearLng));
+    } else {
+      orderSql =
+          'CASE WHEN pl.name LIKE ? OR pl.name_en LIKE ? THEN 0 ELSE 1 END ASC, pl.name ASC';
+      final prefixPat = '${groups.first.first}%';
+      vars.add(Variable.withString(prefixPat));
+      vars.add(Variable.withString(prefixPat));
+    }
+    vars.add(Variable.withInt(limit));
+
+    final rows = await customSelect(
       '''
       SELECT * FROM place_landmarks pl
-      WHERE (pl.name LIKE ? OR pl.name_en LIKE ?)${categorySql('pl')}
-      ORDER BY pl.name ASC
+      WHERE ${whereParts.join(' AND ')}
+      ORDER BY $orderSql
       LIMIT ?
       ''',
-      variables: [
-        Variable.withString(likePattern),
-        Variable.withString(likePattern),
-        ...categoryVars(),
-        Variable.withInt(limit),
-      ],
+      variables: vars,
       readsFrom: {placeLandmarks},
     ).get();
-    return likeRows.map((r) => placeLandmarks.map(r.data)).toList();
+    return rows.map((r) => placeLandmarks.map(r.data)).toList();
   }
 
   /// Offline reverse-geocoding: finds the closest village/subdistrict in

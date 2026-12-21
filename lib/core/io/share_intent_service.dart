@@ -42,7 +42,7 @@ class ShareIntentService {
 
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onShareReceived' && call.arguments is Map) {
-        final parsed = _parseRawPayload(Map<dynamic, dynamic>.from(call.arguments as Map));
+        final parsed = await _parseRawPayload(Map<dynamic, dynamic>.from(call.arguments as Map));
         if (parsed != null) _controller.add(parsed);
       }
     });
@@ -50,7 +50,7 @@ class ShareIntentService {
     try {
       final initial = await _channel.invokeMethod<Map<dynamic, dynamic>>('getInitialShare');
       if (initial != null) {
-        final parsed = _parseRawPayload(initial);
+        final parsed = await _parseRawPayload(initial);
         if (parsed != null) _controller.add(parsed);
       }
     } on MissingPluginException {
@@ -58,7 +58,7 @@ class ShareIntentService {
     }
   }
 
-  IncomingSharePayload? _parseRawPayload(Map<dynamic, dynamic> raw) {
+  Future<IncomingSharePayload?> _parseRawPayload(Map<dynamic, dynamic> raw) async {
     final type = raw['type']?.toString();
     if (type == 'file') {
       final path = raw['path']?.toString();
@@ -68,7 +68,7 @@ class ShareIntentService {
     } else if (type == 'text') {
       final text = raw['text']?.toString().trim() ?? '';
       if (text.isEmpty) return null;
-      final coords = _mapsIo.parseCoordsFromUrl(text);
+      final coords = await _mapsIo.resolveCoordsFromSharedText(text);
       if (coords != null) {
         return IncomingSharePayload(
           kind: SharePayloadKind.coordinates,

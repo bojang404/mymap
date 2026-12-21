@@ -81,7 +81,7 @@ void main() {
 </kml>''';
       final archive = Archive()
         ..addFile(ArchiveFile('doc.kml', utf8.encode(kml).length, utf8.encode(kml)));
-      final kmzBytes = ZipEncoder().encode(archive)!;
+      final kmzBytes = ZipEncoder().encode(archive);
 
       final result = importService.parseKmzBytes(kmzBytes);
       expect(result.pins.length, 1);
@@ -180,6 +180,45 @@ void main() {
 
       final allActive = await db.getAllActivePins();
       expect(allActive.length, 3);
+    });
+
+    test('enrichMissingAddresses auto-fills subdistrict and district offline for KML pins', () async {
+      await db.seedLandmarksBatch([
+        PlaceLandmarksCompanion.insert(
+          id: 'v1',
+          name: 'บ้านหนองผือ ม.1 ต.บ้านไผ่ อ.บ้านไผ่',
+          placeType: const Value('moo_village'),
+          lat: 16.1003,
+          lng: 102.7160,
+        ),
+      ]);
+
+      const kml = '''
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <name>100 หมู่ 1</name>
+      <Point><coordinates>102.7161,16.1004,0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>103 ม.2</name>
+      <Point><coordinates>102.7162,16.1005,0</coordinates></Point>
+    </Placemark>
+  </Document>
+</kml>
+''';
+      final parsed = importService.parseKmlString(kml);
+      final enriched = await importService.enrichMissingAddresses(parsed.pins);
+      expect(enriched.length, 2);
+      expect(enriched[0].houseNo, '100');
+      expect(enriched[0].moo, '1');
+      expect(enriched[0].subdistrict, 'บ้านไผ่');
+      expect(enriched[0].district, 'บ้านไผ่');
+      expect(enriched[1].houseNo, '103');
+      expect(enriched[1].moo, '2');
+      expect(enriched[1].subdistrict, 'บ้านไผ่');
+      expect(enriched[1].district, 'บ้านไผ่');
     });
   });
 }

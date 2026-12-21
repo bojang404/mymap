@@ -45,11 +45,29 @@ void main() {
     final mooHits = await db.searchLandmarks('หนองผือ', category: 'village');
     expect(mooHits.any((h) => h.name.contains('ม.1') && h.name.contains('ต.บ้านไผ่')), isTrue);
 
-    // Browse POI categories directly (empty query + category filter)
+    // Browse POI categories directly (empty query + category filter) sorted nearest -> farthest
+    const refLat = 15.8167; // Amphoe Phon center
+    const refLng = 102.5989;
     for (final cat in ['justice', 'government', 'temple', 'school', 'fuel', 'hospital', 'market', 'cafe']) {
-      final hits = await db.searchLandmarks('', category: cat, limit: 5);
+      final hits = await db.searchLandmarks(
+        '',
+        category: cat,
+        nearLat: refLat,
+        nearLng: refLng,
+        limit: 5,
+      );
       expect(hits, isNotEmpty, reason: 'Expected POIs in category $cat');
       expect(hits.every((h) => h.placeType == cat), isTrue);
+      // Verify monotonic non-decreasing approximate distance from (refLat, refLng)
+      double prevDistSq = -1;
+      for (final h in hits) {
+        final dLat = h.lat - refLat;
+        final dLng = h.lng - refLng;
+        final distSq = dLat * dLat + dLng * dLng * 0.923;
+        expect(distSq, greaterThanOrEqualTo(prevDistSq - 1e-9),
+            reason: 'Expected $cat results sorted nearest to farthest');
+        prevDistSq = distSq;
+      }
     }
 
     // Offline reverse-geocoding guesses moo, subdistrict, district from coordinates

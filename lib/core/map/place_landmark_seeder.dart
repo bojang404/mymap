@@ -15,7 +15,7 @@ class PlaceLandmarkSeeder {
   static const String poisAssetPath = 'assets/map_packs/khonkaen_pois.json';
   static const String justiceAssetPath = 'assets/map_packs/th_justice_agencies.json';
   static const String _metaSeedVersion = 'landmarks_seed_version';
-  static const String currentSeedVersion = 'v8_kk_26d_and_th_justice';
+  static const String currentSeedVersion = 'v9_kk_malls_conv_and_th_justice';
 
   final AppDatabase _db;
 

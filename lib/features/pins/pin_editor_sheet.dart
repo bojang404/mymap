@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/io/camera_photo_service.dart';
 
 /// 8 core districts in Khon Kaen from docs/HANDOFF.md.
 const List<String> kKhonKaenCoreDistricts = [
@@ -49,6 +52,57 @@ String combineRoadAndSoi(String soi, String road) {
   return parts.join(' ');
 }
 
+/// Parses a Thai place name & address string (e.g. from Longdo Map Search API)
+/// into structured prefill fields for [PinEditorSheet].
+({
+  String houseNo,
+  String moo,
+  String soi,
+  String road,
+  String subdistrict,
+  String district,
+  String note,
+}) parseThaiAddressPrefill(String name, String address) {
+  final combined = '${name.trim()} ${address.trim()}'.trim();
+  final moo = RegExp(r'(?:ม\.|หมู่ที่|หมู่)\s*(\d+)').firstMatch(combined)?.group(1)?.trim() ?? '';
+  final subdistrict =
+      RegExp(r'(?:ต\.|ตำบล)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
+  final district =
+      RegExp(r'(?:อ\.|อำเภอ)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
+  final soi =
+      RegExp(r'(?:ซอย|ซ\.)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
+  final road =
+      RegExp(r'(?:ถนน|ถ\.)\s*([^\s,()]+)').firstMatch(combined)?.group(1)?.trim() ?? '';
+
+  // Try extracting an explicit house number like "บ้านเลขที่ 99/1" or leading "332 ถนน..."
+  String houseNo = '';
+  final explicitNo = RegExp(r'บ้านเลขที่\s*(\d+(?:/\d+)?)').firstMatch(combined);
+  final leadingNo = RegExp(r'^(\d+(?:/\d+)?)(?:\s|$)').firstMatch(address.trim()) ??
+      RegExp(r'^(\d+(?:/\d+)?)(?:\s|$)').firstMatch(name.trim());
+  if (explicitNo != null) {
+    houseNo = explicitNo.group(1)!.trim();
+  } else if (leadingNo != null) {
+    houseNo = leadingNo.group(1)!.trim();
+  } else {
+    houseNo = name.trim();
+  }
+
+  final noteParts = <String>[
+    if (name.trim().isNotEmpty && name.trim() != houseNo) name.trim(),
+    if (address.trim().isNotEmpty) address.trim(),
+  ];
+
+  return (
+    houseNo: houseNo,
+    moo: moo,
+    soi: soi,
+    road: road,
+    subdistrict: subdistrict,
+    district: district,
+    note: noteParts.join(' · '),
+  );
+}
+
 /// Modal bottom sheet for creating or editing a [HousePin] with GPS capture
 /// and offline reverse-geocoding prefill from Khon Kaen village coordinates.
 class PinEditorSheet extends StatefulWidget {
@@ -59,6 +113,13 @@ class PinEditorSheet extends StatefulWidget {
     this.initialLat,
     this.initialLng,
     this.initialAccuracy,
+    this.initialHouseNo,
+    this.initialMoo,
+    this.initialSoi,
+    this.initialRoad,
+    this.initialSubdistrict,
+    this.initialDistrict,
+    this.initialNote,
   });
 
   final AppDatabase db;
@@ -66,6 +127,13 @@ class PinEditorSheet extends StatefulWidget {
   final double? initialLat;
   final double? initialLng;
   final double? initialAccuracy;
+  final String? initialHouseNo;
+  final String? initialMoo;
+  final String? initialSoi;
+  final String? initialRoad;
+  final String? initialSubdistrict;
+  final String? initialDistrict;
+  final String? initialNote;
 
   static Future<bool?> show(
     BuildContext context, {
@@ -74,6 +142,13 @@ class PinEditorSheet extends StatefulWidget {
     double? initialLat,
     double? initialLng,
     double? initialAccuracy,
+    String? initialHouseNo,
+    String? initialMoo,
+    String? initialSoi,
+    String? initialRoad,
+    String? initialSubdistrict,
+    String? initialDistrict,
+    String? initialNote,
   }) {
     return showModalBottomSheet<bool>(
       context: context,
@@ -85,6 +160,13 @@ class PinEditorSheet extends StatefulWidget {
         initialLat: initialLat,
         initialLng: initialLng,
         initialAccuracy: initialAccuracy,
+        initialHouseNo: initialHouseNo,
+        initialMoo: initialMoo,
+        initialSoi: initialSoi,
+        initialRoad: initialRoad,
+        initialSubdistrict: initialSubdistrict,
+        initialDistrict: initialDistrict,
+        initialNote: initialNote,
       ),
     );
   }
@@ -106,11 +188,14 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
   late final TextEditingController _latCtrl;
   late final TextEditingController _lngCtrl;
 
+  final _photoService = const CameraPhotoService();
   String? _zoneCode;
   String _visitStatus = 'PENDING_VISIT';
   double? _gpsAccuracy;
+  String? _photoPath;
   String? _guessedHint;
   bool _locating = false;
+  bool _pickingPhoto = false;
   bool _saving = false;
 
   @override
@@ -118,14 +203,18 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     super.initState();
     final p = widget.existingPin;
     final splitRoadSoi = parseRoadAndSoi(p?.roadOrSoi ?? '');
-    _houseNoCtrl = TextEditingController(text: p?.houseNo ?? '');
-    _mooCtrl = TextEditingController(text: p?.moo ?? '');
-    _soiCtrl = TextEditingController(text: splitRoadSoi.soi);
-    _roadCtrl = TextEditingController(text: splitRoadSoi.road);
-    _subdistrictCtrl = TextEditingController(text: p?.subdistrict ?? '');
-    _districtCtrl = TextEditingController(text: p?.district ?? '');
+    _houseNoCtrl = TextEditingController(text: p?.houseNo ?? widget.initialHouseNo ?? '');
+    _mooCtrl = TextEditingController(text: p?.moo ?? widget.initialMoo ?? '');
+    _soiCtrl = TextEditingController(
+      text: p != null ? splitRoadSoi.soi : (widget.initialSoi ?? ''),
+    );
+    _roadCtrl = TextEditingController(
+      text: p != null ? splitRoadSoi.road : (widget.initialRoad ?? ''),
+    );
+    _subdistrictCtrl = TextEditingController(text: p?.subdistrict ?? widget.initialSubdistrict ?? '');
+    _districtCtrl = TextEditingController(text: p?.district ?? widget.initialDistrict ?? '');
     _refCodeCtrl = TextEditingController(text: p?.refCode ?? '');
-    _noteCtrl = TextEditingController(text: p?.note ?? '');
+    _noteCtrl = TextEditingController(text: p?.note ?? widget.initialNote ?? '');
 
     final lat = p?.lat ?? widget.initialLat;
     final lng = p?.lng ?? widget.initialLng;
@@ -135,6 +224,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     _zoneCode = (p?.zoneCode != null && p!.zoneCode!.isNotEmpty) ? p.zoneCode : null;
     _visitStatus = p?.visitStatus ?? 'PENDING_VISIT';
     _gpsAccuracy = p?.gpsAccuracy ?? widget.initialAccuracy;
+    _photoPath = (p?.photoPath != null && p!.photoPath!.isNotEmpty) ? p.photoPath : null;
 
     if (p == null && lat != null && lng != null) {
       _autoGuessAddress(lat, lng);
@@ -221,6 +311,36 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     }
   }
 
+  Future<void> _handlePhotoAction({required bool fromCamera}) async {
+    if (_pickingPhoto) return;
+    setState(() => _pickingPhoto = true);
+    try {
+      final result = fromCamera
+          ? await _photoService.takePhoto()
+          : await _photoService.pickPhotoFromGallery();
+      if (result == null || !mounted) return;
+
+      setState(() {
+        _photoPath = result.savedPath;
+      });
+
+      if (result.hasGps) {
+        setState(() {
+          _latCtrl.text = result.lat!.toStringAsFixed(6);
+          _lngCtrl.text = result.lng!.toStringAsFixed(6);
+        });
+        await _autoGuessAddress(result.lat!, result.lng!, overwriteEmptyOnly: false);
+        _showSnack(
+          'ดึงพิกัด GPS จากภาพสำเร็จ (${result.lat!.toStringAsFixed(5)}, ${result.lng!.toStringAsFixed(5)})',
+        );
+      } else {
+        _showSnack(fromCamera ? 'บันทึกรูปหน้าบ้านแล้ว' : 'แนบรูปแล้ว (ภาพนี้ไม่มีข้อมูลพิกัด EXIF GPS)');
+      }
+    } finally {
+      if (mounted) setState(() => _pickingPhoto = false);
+    }
+  }
+
   void _showSnack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -256,8 +376,10 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
           gpsAccuracy: Value(_gpsAccuracy),
           visitStatus: Value(_visitStatus),
           note: Value(_noteCtrl.text.trim()),
-          photoPath: Value(existing?.photoPath),
-          photoDriveId: Value(existing?.photoDriveId),
+          photoPath: Value(_photoPath),
+          photoDriveId: Value(
+            _photoPath == existing?.photoPath ? existing?.photoDriveId : null,
+          ),
           syncStatus: const Value('PENDING'),
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now().toUtc()),
@@ -549,6 +671,58 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                   ],
                 ],
               ),
+              const SizedBox(height: 10),
+              Text('รูปถ่ายหน้าบ้าน / ดึงพิกัดจากภาพ', style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _pickingPhoto ? null : () => _handlePhotoAction(fromCamera: true),
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    label: const Text('ถ่ายรูปหน้าบ้าน'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _pickingPhoto ? null : () => _handlePhotoAction(fromCamera: false),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('เลือกรูป / ดึงพิกัด EXIF'),
+                  ),
+                ],
+              ),
+              if (_photoPath != null && File(_photoPath!).existsSync()) ...[
+                const SizedBox(height: 8),
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(_photoPath!),
+                        height: 120,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        cacheWidth: 640,
+                      ),
+                    ),
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: CircleAvatar(
+                        radius: 14,
+                        backgroundColor: Colors.black54,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          iconSize: 16,
+                          color: Colors.white,
+                          tooltip: 'ลบรูปนี้',
+                          onPressed: () => setState(() => _photoPath = null),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
