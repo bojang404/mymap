@@ -1193,6 +1193,52 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _updateCurrentMissionPinToGps() async {
+    if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
+    final stop = _missionQueue[_missionIndex];
+    if (!stop.isHousePin || stop.pinId == null) return;
+    final pos = await _getCurrentPosition();
+    if (pos == null || !mounted) return;
+
+    final now = DateTime.now().toUtc();
+    await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(stop.pinId!))).write(
+      HousePinsCompanion(
+        lat: Value(pos.latitude),
+        lng: Value(pos.longitude),
+        syncStatus: const Value('PENDING'),
+        updatedAt: Value(now),
+      ),
+    );
+    final updatedStop = MissionStop(
+      id: stop.id,
+      kind: stop.kind,
+      label: stop.label,
+      subtitle: stop.subtitle,
+      lat: pos.latitude,
+      lng: pos.longitude,
+      pinId: stop.pinId,
+      houseNo: stop.houseNo,
+      moo: stop.moo,
+      subdistrict: stop.subdistrict,
+      category: stop.category,
+    );
+    setState(() {
+      _missionQueue = List<MissionStop>.from(_missionQueue)..[_missionIndex] = updatedStop;
+    });
+    unawaited(_persistMissionQueue());
+    await _loader?.refreshNow();
+    if (mounted) {
+      HapticFeedback.mediumImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'อัปเดตพิกัดจริง "${stop.label}" เป็น GPS ปัจจุบันแล้ว (±${pos.accuracy.toStringAsFixed(0)} ม.)',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _handleMissionCheckIn(String status) async {
     if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
     final stop = _missionQueue[_missionIndex];
@@ -3598,6 +3644,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       onPressed: _handleMissionPhoto,
                       icon: const Icon(Icons.camera_alt_outlined, size: 15),
                       label: const Text('ถ่ายรูป', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      onPressed: _updateCurrentMissionPinToGps,
+                      icon: const Icon(Icons.edit_location_alt_outlined, size: 15),
+                      label: const Text('ปักจุดจริง', style: TextStyle(fontSize: 12)),
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

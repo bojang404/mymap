@@ -339,7 +339,8 @@ class _CourtDispatchMissionSheetState extends State<CourtDispatchMissionSheet> {
                                   Text(item.displaySubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
                                 Text(
                                   '${item.blackCaseNo} · ${item.docType}'
-                                  '${item.isDuplicate ? ' · ⚠️ ซ้ำในเครื่อง' : ''}',
+                                  '${item.previouslyVisited ? ' · ✅ เคยเยี่ยมแล้ว' : item.existingPinId != null ? ' · 🔄 เคยปัก (รอเยี่ยม)' : ''}'
+                                  '${item.isDuplicate ? ' · ⚠️ ซ้ำคดีเดิม' : ''}',
                                   style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

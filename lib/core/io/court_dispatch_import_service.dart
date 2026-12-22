@@ -42,6 +42,7 @@ class CourtDispatchEntry {
     this.matchedLabel = '',
     this.matchKind = DispatchCoordMatchKind.none,
     this.existingPinId,
+    this.existingVisitStatus,
     this.isDuplicate = false,
   });
 
@@ -66,10 +67,12 @@ class CourtDispatchEntry {
   final String matchedLabel;
   final DispatchCoordMatchKind matchKind;
   final String? existingPinId;
+  final String? existingVisitStatus;
   final bool isDuplicate;
 
   bool get hasCoords => lat != null && lng != null;
   bool get hasOriginalResult => rawResult.trim().isNotEmpty;
+  bool get previouslyVisited => existingVisitStatus == 'VISITED';
 
   String get displayTitle {
     final addrHead = houseNo.isNotEmpty
@@ -440,6 +443,7 @@ class CourtDispatchImportService {
             matchedLabel: geo.label,
             matchKind: geo.kind,
             existingPinId: geo.existingPinId,
+            existingVisitStatus: geo.existingVisitStatus,
             isDuplicate: geo.isDuplicate,
           ),
         );
@@ -524,6 +528,7 @@ class CourtDispatchImportService {
     String label,
     DispatchCoordMatchKind kind,
     String? existingPinId,
+    String? existingVisitStatus,
     bool isDuplicate,
   }) _matchOfflineCoords({
     required List<HousePin> activePins,
@@ -557,6 +562,7 @@ class CourtDispatchImportService {
           label: 'บ้านเลขที่ ${p.houseNo}',
           kind: DispatchCoordMatchKind.existingPin,
           existingPinId: p.id,
+          existingVisitStatus: p.visitStatus,
           isDuplicate: sameCase,
         );
       }
@@ -576,6 +582,7 @@ class CourtDispatchImportService {
             label: p.recipientName,
             kind: DispatchCoordMatchKind.existingPin,
             existingPinId: p.id,
+            existingVisitStatus: p.visitStatus,
             isDuplicate: sameCase,
           );
         }
@@ -598,6 +605,7 @@ class CourtDispatchImportService {
               label: lm.name,
               kind: DispatchCoordMatchKind.government,
               existingPinId: null,
+              existingVisitStatus: null,
               isDuplicate: false,
             );
           }
@@ -619,6 +627,7 @@ class CourtDispatchImportService {
             label: lm.name,
             kind: DispatchCoordMatchKind.village,
             existingPinId: null,
+            existingVisitStatus: null,
             isDuplicate: false,
           );
         }
@@ -636,6 +645,7 @@ class CourtDispatchImportService {
             label: 'ต.$subdistrict อ.$district',
             kind: DispatchCoordMatchKind.subdistrict,
             existingPinId: null,
+            existingVisitStatus: null,
             isDuplicate: false,
           );
         }
@@ -648,6 +658,7 @@ class CourtDispatchImportService {
       label: '',
       kind: DispatchCoordMatchKind.none,
       existingPinId: null,
+      existingVisitStatus: null,
       isDuplicate: false,
     );
   }
