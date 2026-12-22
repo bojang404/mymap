@@ -276,8 +276,8 @@ class SummaryTab extends StatelessWidget {
                 children: [
                   ListTile(
                     leading: const Icon(Icons.file_upload_outlined),
-                    title: const Text('นำเข้าไฟล์ KMZ / KML / CSV'),
-                    subtitle: const Text('พร้อมระบบตรวจจับข้อมูลซ้ำอัตโนมัติ'),
+                    title: const Text('นำเข้าไฟล์ Excel (.xlsx) / KMZ / KML / CSV'),
+                    subtitle: const Text('รองรับบัญชีจ่ายหมาย → คิวภารกิจนำทาง และตรวจจับข้อมูลซ้ำ'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: onImportFile,
                   ),

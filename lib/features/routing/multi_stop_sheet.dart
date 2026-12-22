@@ -29,17 +29,20 @@ class MultiStopSheet extends StatefulWidget {
     required this.db,
     this.initialOriginLat,
     this.initialOriginLng,
+    this.onImportExcel,
   });
 
   final AppDatabase db;
   final double? initialOriginLat;
   final double? initialOriginLng;
+  final VoidCallback? onImportExcel;
 
   static Future<MultiStopPlanResult?> show(
     BuildContext context, {
     required AppDatabase db,
     double? initialOriginLat,
     double? initialOriginLng,
+    VoidCallback? onImportExcel,
   }) {
     return showModalBottomSheet<MultiStopPlanResult>(
       context: context,
@@ -49,6 +52,7 @@ class MultiStopSheet extends StatefulWidget {
         db: db,
         initialOriginLat: initialOriginLat,
         initialOriginLng: initialOriginLng,
+        onImportExcel: onImportExcel,
       ),
     );
   }
@@ -141,7 +145,29 @@ class _MultiStopSheetState extends State<MultiStopSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('จัดลำดับเยี่ยมบ้านหลายหลัง (สูงสุด 10 จุด)', style: Theme.of(ctx).textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'จัดลำดับเยี่ยมบ้านหลายหลัง (สูงสุด 10 จุด)',
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                ),
+                if (widget.onImportExcel != null)
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      widget.onImportExcel!();
+                    },
+                    icon: const Icon(Icons.table_view_outlined, size: 17),
+                    label: const Text('นำเข้า Excel', style: TextStyle(fontSize: 12)),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,

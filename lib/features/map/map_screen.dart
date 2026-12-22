@@ -39,6 +39,7 @@ class MapFocusRequest {
     this.showActionSheet = false,
     this.landmarkId,
     this.pinId,
+    this.missionStops,
   });
 
   final double lat;
@@ -49,6 +50,7 @@ class MapFocusRequest {
   final bool showActionSheet;
   final String? landmarkId;
   final String? pinId;
+  final List<MissionStop>? missionStops;
 }
 
 /// Outdoor-friendly, one-hand MapLibre screen with a floating search bar,
@@ -67,6 +69,7 @@ class MapScreen extends StatefulWidget {
     this.syncing = false,
     this.isOffline = false,
     this.focusRequest,
+    this.onImportExcelMission,
   });
 
   final AppDatabase db;
@@ -80,6 +83,7 @@ class MapScreen extends StatefulWidget {
   final bool syncing;
   final bool isOffline;
   final ValueListenable<MapFocusRequest?>? focusRequest;
+  final VoidCallback? onImportExcelMission;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -203,6 +207,10 @@ class _MapScreenState extends State<MapScreen> {
     final ctrl = _controller;
     if (req == null || ctrl == null || identical(req, _lastHandledFocus)) return;
     _lastHandledFocus = req;
+    if (req.missionStops != null && req.missionStops!.isNotEmpty) {
+      await _activateMissionStops(req.missionStops!);
+      return;
+    }
     final clampedZoom = min(req.zoom, LowRamConfig.maxMapZoom);
     await ctrl.animateCamera(
       CameraUpdate.newLatLngZoom(LatLng(req.lat, req.lng), clampedZoom),
@@ -859,6 +867,69 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  Future<void> _activateMissionStops(List<MissionStop> stops) async {
+    if (stops.isEmpty || !mounted) return;
+    final cam = _controller?.cameraPosition?.target;
+    final originLat = _lastGpsPosition?.latitude ?? cam?.latitude ?? stops.first.lat;
+    final originLng = _lastGpsPosition?.longitude ?? cam?.longitude ?? stops.first.lng;
+    final pts = <(double, double)>[
+      if (_lastGpsPosition != null) (originLat, originLng),
+      ...stops.map((s) => (s.lat, s.lng)),
+    ];
+    var totalKm = 0.0;
+    for (var i = 0; i + 1 < pts.length; i++) {
+      totalKm += RouteService.haversineKm(pts[i].$1, pts[i].$2, pts[i + 1].$1, pts[i + 1].$2);
+    }
+    final totalMinutes = max(1, (totalKm / 35.0 * 60.0).round());
+    final estimate = RouteEstimate(
+      distanceKm: totalKm,
+      durationMinutes: totalMinutes,
+      isOfflineEstimate: true,
+      polyline: pts,
+      routeSummary: 'คิวภารกิจ ${stops.length} จุด · จุดแรก: ${stops.first.label}',
+    );
+    setState(() {
+      _activeRoute = estimate;
+      _activeRouteLabel = 'ภารกิจ ${stops.length} จุด';
+      _activeRouteTarget = LatLng(stops.first.lat, stops.first.lng);
+      _activeMultiStops = stops.map((s) => (s.lat, s.lng)).toList();
+      _missionQueue = List<MissionStop>.from(stops);
+      _missionIndex = 0;
+      _missionVisitedCount = 0;
+      _missionNotHomeCount = 0;
+      _missionWaypointsDoneCount = 0;
+    });
+    unawaited(_persistMissionQueue());
+    await _loader?.refreshNow();
+    await _loader?.setRoutePolyline(pts);
+
+    var south = pts.first.$1;
+    var north = pts.first.$1;
+    var west = pts.first.$2;
+    var east = pts.first.$2;
+    for (final pt in pts) {
+      south = min(south, pt.$1);
+      north = max(north, pt.$1);
+      west = min(west, pt.$2);
+      east = max(east, pt.$2);
+    }
+    if ((north - south).abs() > 0.0005 || (east - west).abs() > 0.0005) {
+      await _controller?.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(southwest: LatLng(south, west), northeast: LatLng(north, east)),
+          left: 48,
+          right: 48,
+          top: 140,
+          bottom: 180,
+        ),
+      );
+    } else {
+      await _controller?.animateCamera(
+        CameraUpdate.newLatLngZoom(LatLng(stops.first.lat, stops.first.lng), 15.5),
+      );
+    }
+  }
+
   Future<void> _openMultiStopPlanner() async {
     final cam = _controller?.cameraPosition?.target;
     final res = await MultiStopSheet.show(
@@ -866,6 +937,7 @@ class _MapScreenState extends State<MapScreen> {
       db: widget.db,
       initialOriginLat: _lastGpsPosition?.latitude ?? cam?.latitude,
       initialOriginLng: _lastGpsPosition?.longitude ?? cam?.longitude,
+      onImportExcel: widget.onImportExcelMission,
     );
     if (res == null || res.orderedPins.isEmpty || !mounted) return;
 

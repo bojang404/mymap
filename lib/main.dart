@@ -7,10 +7,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path/path.dart' as p;
 
 import 'core/config/app_preferences.dart';
 import 'core/config/low_ram_config.dart';
 import 'core/db/app_database.dart';
+import 'core/io/court_dispatch_import_service.dart';
 import 'core/io/google_maps_io_service.dart';
 import 'core/io/pin_export_service.dart';
 import 'core/io/pin_import_service.dart';
@@ -18,6 +20,7 @@ import 'core/io/qr_pin_codec.dart';
 import 'core/io/share_intent_service.dart';
 import 'core/map/map_pack_manager.dart';
 import 'core/map/place_landmark_seeder.dart';
+import 'core/routing/mission_queue_service.dart';
 import 'core/routing/route_service.dart';
 import 'core/search/longdo_search_service.dart';
 import 'core/search/search_history_service.dart';
@@ -25,6 +28,7 @@ import 'core/search/smart_search_helper.dart';
 import 'core/search/voice_search_service.dart';
 import 'core/sync/sync_service.dart';
 import 'features/dashboard/summary_tab.dart';
+import 'features/import/court_dispatch_mission_sheet.dart';
 import 'features/import/import_dedup_modal.dart';
 import 'features/map/map_packs_screen.dart';
 import 'features/map/map_screen.dart';
@@ -218,15 +222,112 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _pickAndImportFile() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['kmz', 'kml', 'csv'],
+      allowedExtensions: const ['xlsx', 'kmz', 'kml', 'csv'],
     );
     final path = picked?.files.single.path;
     if (path == null || !mounted) return;
     await _openImportFlow(File(path));
   }
 
+  Future<void> _pickAndImportExcelMission() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['xlsx', 'csv'],
+    );
+    final path = picked?.files.single.path;
+    if (path == null || !mounted) return;
+    await _openImportFlow(File(path));
+  }
+
+  void _launchMissionStops(List<MissionStop> stops, {int savedPinsCount = 0}) {
+    if (stops.isEmpty) return;
+    setState(() {
+      _tabIndex = 0;
+      if (savedPinsCount > 0) _packVersion++;
+    });
+    _mapFocusRequest.value = MapFocusRequest(
+      lat: stops.first.lat,
+      lng: stops.first.lng,
+      zoom: 15.0,
+      label: stops.first.label,
+      missionStops: stops,
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'เริ่มคิวภารกิจ ${stops.length} จุดแล้ว'
+          '${savedPinsCount > 0 ? ' (บันทึกหมุดใหม่ $savedPinsCount หลัง)' : ''}',
+        ),
+      ),
+    );
+  }
+
   Future<void> _openImportFlow(File file) async {
     try {
+      final ext = p.extension(file.path).toLowerCase();
+      final fileName = p.basename(file.path);
+
+      if (ext == '.xls') {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('รองรับไฟล์ Excel รุ่นใหม่ (.xlsx) หรือ .csv — กรุณาบันทึกเป็น .xlsx ก่อนนำเข้า'),
+            ),
+          );
+        }
+        return;
+      }
+
+      if (ext == '.xlsx') {
+        final bytes = await file.readAsBytes();
+        final dispatchSvc = CourtDispatchImportService(widget.db);
+        final parsed = await dispatchSvc.parseXlsxBytes(
+          bytes,
+          fallbackOfficer: AppPreferences.defaultAssignee,
+        );
+        if (!mounted) return;
+        if (!parsed.isCourtDispatchFormat || parsed.entries.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('ไม่พบตารางบัญชีจ่ายหมาย (คอลัมน์ "เลขดำ" และ "ที่อยู่") ในไฟล์ Excel นี้'),
+            ),
+          );
+          return;
+        }
+        final missionRes = await CourtDispatchMissionSheet.show(
+          context,
+          db: widget.db,
+          fileName: fileName,
+          parseResult: parsed,
+        );
+        if (missionRes != null && missionRes.stops.isNotEmpty && mounted) {
+          _launchMissionStops(missionRes.stops, savedPinsCount: missionRes.savedPinsCount);
+        }
+        return;
+      }
+
+      if (ext == '.csv') {
+        final rawText = await file.readAsString();
+        final dispatchSvc = CourtDispatchImportService(widget.db);
+        final parsed = await dispatchSvc.parseCsvString(
+          rawText,
+          fallbackOfficer: AppPreferences.defaultAssignee,
+        );
+        if (!mounted) return;
+        if (parsed.isCourtDispatchFormat && parsed.entries.isNotEmpty) {
+          final missionRes = await CourtDispatchMissionSheet.show(
+            context,
+            db: widget.db,
+            fileName: fileName,
+            parseResult: parsed,
+          );
+          if (missionRes != null && missionRes.stops.isNotEmpty && mounted) {
+            _launchMissionStops(missionRes.stops, savedPinsCount: missionRes.savedPinsCount);
+          }
+          return;
+        }
+      }
+
       final analysis = await _importService.analyzeFile(file);
       if (!mounted) return;
       final res = await ImportDedupModal.show(
@@ -811,6 +912,7 @@ class _HomeShellState extends State<HomeShell> {
             syncing: _syncing,
             isOffline: _isOffline,
             focusRequest: _mapFocusRequest,
+            onImportExcelMission: _pickAndImportExcelMission,
           ),
         1 => _buildListTab(),
         _ => SummaryTab(
