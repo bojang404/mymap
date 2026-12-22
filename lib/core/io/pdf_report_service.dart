@@ -38,12 +38,20 @@ class PdfReportService {
         if (p.subdistrict.isNotEmpty) 'ต.${p.subdistrict}',
         if (p.district.isNotEmpty) 'อ.${p.district}',
       ].join(' ');
+      final recipientInfo = [
+        if (p.recipientName.isNotEmpty) 'ผู้รับ: ${p.recipientName}',
+        if (p.recipientRole.isNotEmpty) '(${p.recipientRole})',
+      ].join(' ');
+      final combinedNote = [
+        if (recipientInfo.isNotEmpty) recipientInfo,
+        if (p.note.isNotEmpty) p.note,
+      ].join(' • ');
       return <String, dynamic>{
         'address': address,
         'coords': '${p.lat.toStringAsFixed(5)}, ${p.lng.toStringAsFixed(5)}',
         'status': p.visitStatus == 'VISITED' ? 'เยี่ยมแล้ว' : 'รอเยี่ยม',
         'assignee': p.assignee.isEmpty ? '-' : p.assignee,
-        'note': p.note,
+        'note': combinedNote,
         'date': formatThaiBuddhistDate(p.updatedAt),
         'photoPath': p.photoPath ?? '',
       };

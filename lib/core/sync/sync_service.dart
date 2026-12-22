@@ -473,6 +473,8 @@ class SyncService {
       'lng': pin.lng,
       'gps_accuracy': pin.gpsAccuracy,
       'visit_status': pin.visitStatus,
+      'recipient_name': pin.recipientName,
+      'recipient_role': pin.recipientRole,
       'assignee': pin.assignee,
       'note': pin.note,
       'photo_drive_id': pin.photoDriveId ?? '',
@@ -521,6 +523,8 @@ class SyncService {
             ? rec['visit_status'].toString().trim()
             : 'PENDING_VISIT',
       ),
+      recipientName: Value(rec['recipient_name']?.toString().trim() ?? ''),
+      recipientRole: Value(rec['recipient_role']?.toString().trim() ?? ''),
       assignee: Value(rec['assignee']?.toString().trim() ?? ''),
       note: Value(rec['note']?.toString() ?? ''),
       photoDriveId: Value(photoDriveRaw.isEmpty ? null : photoDriveRaw),

@@ -73,5 +73,30 @@ void main() {
         VoiceControlAction.goToMyLocation,
       );
     });
+
+    test('parseVoicePinForm extracts houseNo, moo, soi, road, recipientName, role, and note', () {
+      final res = SmartSearchHelper.parseVoicePinForm(
+        'บ้านเลขที่ 45 ทับ 2 หมู่สอง ซอย 5 ถนนมิตรภาพ ตำบลโสกนกเต็น อำเภอพล ชื่อ นายสมชาย ใจดี ฐานะ จำเลย หมายเหตุ บ้านสีขาว',
+      );
+      expect(res.houseNo, '45/2');
+      expect(res.moo, '2');
+      expect(res.soi, '5');
+      expect(res.road, 'มิตรภาพ');
+      expect(res.subdistrict, 'โสกนกเต็น');
+      expect(res.district, 'พล');
+      expect(res.recipientName, 'นายสมชาย ใจดี');
+      expect(res.recipientRole, 'จำเลย');
+      expect(res.note, 'บ้านสีขาว');
+    });
+
+    test('parseVoicePinForm handles short dictation with known role fallback', () {
+      final res = SmartSearchHelper.parseVoicePinForm(
+        '99 หมู่ 4 ผู้รับ นางสาวสุดา พยาน',
+      );
+      expect(res.houseNo, '99');
+      expect(res.moo, '4');
+      expect(res.recipientName, contains('นางสาวสุดา'));
+      expect(res.recipientRole, 'พยาน');
+    });
   });
 }

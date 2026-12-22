@@ -28,6 +28,8 @@ class HousePins extends Table {
   TextColumn get photoPath => text().nullable()();
   TextColumn get photoDriveId => text().nullable()();
   TextColumn get assignee => text().withDefault(const Constant(''))();
+  TextColumn get recipientName => text().withDefault(const Constant(''))();
+  TextColumn get recipientRole => text().withDefault(const Constant(''))();
   TextColumn get syncStatus => text().withDefault(const Constant('PENDING'))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
   DateTimeColumn get updatedAt => dateTime()();
@@ -96,7 +98,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -162,6 +164,10 @@ class AppDatabase extends _$AppDatabase {
           if (from >= 2 && from < 5) {
             await m.addColumn(placeLandmarks, placeLandmarks.soi);
             await m.addColumn(placeLandmarks, placeLandmarks.road);
+          }
+          if (from < 6) {
+            await m.addColumn(housePins, housePins.recipientName);
+            await m.addColumn(housePins, housePins.recipientRole);
           }
         },
       );
@@ -230,7 +236,7 @@ class AppDatabase extends _$AppDatabase {
     }
 
     const haystack =
-        "(hp.house_no || ' ม.' || hp.moo || ' ' || hp.road_or_soi || ' ต.' || hp.subdistrict || ' อ.' || hp.district || ' ' || hp.note)";
+        "(hp.house_no || ' ม.' || hp.moo || ' ' || hp.road_or_soi || ' ต.' || hp.subdistrict || ' อ.' || hp.district || ' ' || hp.recipient_name || ' ' || hp.recipient_role || ' ' || hp.note)";
     final whereClauses = <String>['hp.deleted_at IS NULL'];
     final vars = <Variable<Object>>[];
     for (final group in groups) {

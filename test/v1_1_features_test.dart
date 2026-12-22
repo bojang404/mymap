@@ -137,6 +137,8 @@ void main() {
       photoPath: null,
       photoDriveId: null,
       assignee: 'ทีม A',
+      recipientName: 'นายสมชาย',
+      recipientRole: 'เจ้าบ้าน',
       syncStatus: 'SYNCED',
       deletedAt: null,
       updatedAt: now,

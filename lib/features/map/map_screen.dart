@@ -2103,6 +2103,14 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ),
               ],
+              if (pin.recipientName.isNotEmpty || pin.recipientRole.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'ผู้รับ: ${pin.recipientName.isNotEmpty ? pin.recipientName : '-'}'
+                  '${pin.recipientRole.isNotEmpty ? ' (${pin.recipientRole})' : ''}',
+                  style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ],
               if (pin.note.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text('หมายเหตุ: ${pin.note}'),

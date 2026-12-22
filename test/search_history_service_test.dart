@@ -44,6 +44,8 @@ void main() {
         visitStatus: 'PENDING_VISIT',
         note: '',
         assignee: '',
+        recipientName: '',
+        recipientRole: '',
         version: 1,
         syncStatus: 'PENDING',
         updatedAt: DateTime.utc(2026, 1, 1),

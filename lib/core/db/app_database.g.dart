@@ -130,6 +130,22 @@ class $HousePinsTable extends HousePins
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant(''));
+  static const VerificationMeta _recipientNameMeta =
+      const VerificationMeta('recipientName');
+  @override
+  late final GeneratedColumn<String> recipientName = GeneratedColumn<String>(
+      'recipient_name', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  static const VerificationMeta _recipientRoleMeta =
+      const VerificationMeta('recipientRole');
+  @override
+  late final GeneratedColumn<String> recipientRole = GeneratedColumn<String>(
+      'recipient_role', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   static const VerificationMeta _syncStatusMeta =
       const VerificationMeta('syncStatus');
   @override
@@ -170,6 +186,8 @@ class $HousePinsTable extends HousePins
         photoPath,
         photoDriveId,
         assignee,
+        recipientName,
+        recipientRole,
         syncStatus,
         deletedAt,
         updatedAt
@@ -273,6 +291,18 @@ class $HousePinsTable extends HousePins
       context.handle(_assigneeMeta,
           assignee.isAcceptableOrUnknown(data['assignee']!, _assigneeMeta));
     }
+    if (data.containsKey('recipient_name')) {
+      context.handle(
+          _recipientNameMeta,
+          recipientName.isAcceptableOrUnknown(
+              data['recipient_name']!, _recipientNameMeta));
+    }
+    if (data.containsKey('recipient_role')) {
+      context.handle(
+          _recipientRoleMeta,
+          recipientRole.isAcceptableOrUnknown(
+              data['recipient_role']!, _recipientRoleMeta));
+    }
     if (data.containsKey('sync_status')) {
       context.handle(
           _syncStatusMeta,
@@ -334,6 +364,10 @@ class $HousePinsTable extends HousePins
           .read(DriftSqlType.string, data['${effectivePrefix}photo_drive_id']),
       assignee: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}assignee'])!,
+      recipientName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}recipient_name'])!,
+      recipientRole: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}recipient_role'])!,
       syncStatus: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}sync_status'])!,
       deletedAt: attachedDatabase.typeMapping
@@ -368,6 +402,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
   final String? photoPath;
   final String? photoDriveId;
   final String assignee;
+  final String recipientName;
+  final String recipientRole;
   final String syncStatus;
   final DateTime? deletedAt;
   final DateTime updatedAt;
@@ -390,6 +426,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       this.photoPath,
       this.photoDriveId,
       required this.assignee,
+      required this.recipientName,
+      required this.recipientRole,
       required this.syncStatus,
       this.deletedAt,
       required this.updatedAt});
@@ -424,6 +462,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       map['photo_drive_id'] = Variable<String>(photoDriveId);
     }
     map['assignee'] = Variable<String>(assignee);
+    map['recipient_name'] = Variable<String>(recipientName);
+    map['recipient_role'] = Variable<String>(recipientRole);
     map['sync_status'] = Variable<String>(syncStatus);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<DateTime>(deletedAt);
@@ -462,6 +502,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           ? const Value.absent()
           : Value(photoDriveId),
       assignee: Value(assignee),
+      recipientName: Value(recipientName),
+      recipientRole: Value(recipientRole),
       syncStatus: Value(syncStatus),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
@@ -492,6 +534,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       photoPath: serializer.fromJson<String?>(json['photoPath']),
       photoDriveId: serializer.fromJson<String?>(json['photoDriveId']),
       assignee: serializer.fromJson<String>(json['assignee']),
+      recipientName: serializer.fromJson<String>(json['recipientName']),
+      recipientRole: serializer.fromJson<String>(json['recipientRole']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -519,6 +563,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
       'photoPath': serializer.toJson<String?>(photoPath),
       'photoDriveId': serializer.toJson<String?>(photoDriveId),
       'assignee': serializer.toJson<String>(assignee),
+      'recipientName': serializer.toJson<String>(recipientName),
+      'recipientRole': serializer.toJson<String>(recipientRole),
       'syncStatus': serializer.toJson<String>(syncStatus),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -544,6 +590,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           Value<String?> photoPath = const Value.absent(),
           Value<String?> photoDriveId = const Value.absent(),
           String? assignee,
+          String? recipientName,
+          String? recipientRole,
           String? syncStatus,
           Value<DateTime?> deletedAt = const Value.absent(),
           DateTime? updatedAt}) =>
@@ -567,6 +615,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
         photoDriveId:
             photoDriveId.present ? photoDriveId.value : this.photoDriveId,
         assignee: assignee ?? this.assignee,
+        recipientName: recipientName ?? this.recipientName,
+        recipientRole: recipientRole ?? this.recipientRole,
         syncStatus: syncStatus ?? this.syncStatus,
         deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
         updatedAt: updatedAt ?? this.updatedAt,
@@ -596,6 +646,12 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           ? data.photoDriveId.value
           : this.photoDriveId,
       assignee: data.assignee.present ? data.assignee.value : this.assignee,
+      recipientName: data.recipientName.present
+          ? data.recipientName.value
+          : this.recipientName,
+      recipientRole: data.recipientRole.present
+          ? data.recipientRole.value
+          : this.recipientRole,
       syncStatus:
           data.syncStatus.present ? data.syncStatus.value : this.syncStatus,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -624,6 +680,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           ..write('photoPath: $photoPath, ')
           ..write('photoDriveId: $photoDriveId, ')
           ..write('assignee: $assignee, ')
+          ..write('recipientName: $recipientName, ')
+          ..write('recipientRole: $recipientRole, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('updatedAt: $updatedAt')
@@ -651,6 +709,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
         photoPath,
         photoDriveId,
         assignee,
+        recipientName,
+        recipientRole,
         syncStatus,
         deletedAt,
         updatedAt
@@ -677,6 +737,8 @@ class HousePin extends DataClass implements Insertable<HousePin> {
           other.photoPath == this.photoPath &&
           other.photoDriveId == this.photoDriveId &&
           other.assignee == this.assignee &&
+          other.recipientName == this.recipientName &&
+          other.recipientRole == this.recipientRole &&
           other.syncStatus == this.syncStatus &&
           other.deletedAt == this.deletedAt &&
           other.updatedAt == this.updatedAt);
@@ -701,6 +763,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
   final Value<String?> photoPath;
   final Value<String?> photoDriveId;
   final Value<String> assignee;
+  final Value<String> recipientName;
+  final Value<String> recipientRole;
   final Value<String> syncStatus;
   final Value<DateTime?> deletedAt;
   final Value<DateTime> updatedAt;
@@ -724,6 +788,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     this.photoPath = const Value.absent(),
     this.photoDriveId = const Value.absent(),
     this.assignee = const Value.absent(),
+    this.recipientName = const Value.absent(),
+    this.recipientRole = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -748,6 +814,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     this.photoPath = const Value.absent(),
     this.photoDriveId = const Value.absent(),
     this.assignee = const Value.absent(),
+    this.recipientName = const Value.absent(),
+    this.recipientRole = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.deletedAt = const Value.absent(),
     required DateTime updatedAt,
@@ -776,6 +844,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     Expression<String>? photoPath,
     Expression<String>? photoDriveId,
     Expression<String>? assignee,
+    Expression<String>? recipientName,
+    Expression<String>? recipientRole,
     Expression<String>? syncStatus,
     Expression<DateTime>? deletedAt,
     Expression<DateTime>? updatedAt,
@@ -800,6 +870,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       if (photoPath != null) 'photo_path': photoPath,
       if (photoDriveId != null) 'photo_drive_id': photoDriveId,
       if (assignee != null) 'assignee': assignee,
+      if (recipientName != null) 'recipient_name': recipientName,
+      if (recipientRole != null) 'recipient_role': recipientRole,
       if (syncStatus != null) 'sync_status': syncStatus,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -826,6 +898,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       Value<String?>? photoPath,
       Value<String?>? photoDriveId,
       Value<String>? assignee,
+      Value<String>? recipientName,
+      Value<String>? recipientRole,
       Value<String>? syncStatus,
       Value<DateTime?>? deletedAt,
       Value<DateTime>? updatedAt,
@@ -849,6 +923,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
       photoPath: photoPath ?? this.photoPath,
       photoDriveId: photoDriveId ?? this.photoDriveId,
       assignee: assignee ?? this.assignee,
+      recipientName: recipientName ?? this.recipientName,
+      recipientRole: recipientRole ?? this.recipientRole,
       syncStatus: syncStatus ?? this.syncStatus,
       deletedAt: deletedAt ?? this.deletedAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -913,6 +989,12 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
     if (assignee.present) {
       map['assignee'] = Variable<String>(assignee.value);
     }
+    if (recipientName.present) {
+      map['recipient_name'] = Variable<String>(recipientName.value);
+    }
+    if (recipientRole.present) {
+      map['recipient_role'] = Variable<String>(recipientRole.value);
+    }
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
     }
@@ -949,6 +1031,8 @@ class HousePinsCompanion extends UpdateCompanion<HousePin> {
           ..write('photoPath: $photoPath, ')
           ..write('photoDriveId: $photoDriveId, ')
           ..write('assignee: $assignee, ')
+          ..write('recipientName: $recipientName, ')
+          ..write('recipientRole: $recipientRole, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -2415,6 +2499,8 @@ typedef $$HousePinsTableCreateCompanionBuilder = HousePinsCompanion Function({
   Value<String?> photoPath,
   Value<String?> photoDriveId,
   Value<String> assignee,
+  Value<String> recipientName,
+  Value<String> recipientRole,
   Value<String> syncStatus,
   Value<DateTime?> deletedAt,
   required DateTime updatedAt,
@@ -2439,6 +2525,8 @@ typedef $$HousePinsTableUpdateCompanionBuilder = HousePinsCompanion Function({
   Value<String?> photoPath,
   Value<String?> photoDriveId,
   Value<String> assignee,
+  Value<String> recipientName,
+  Value<String> recipientRole,
   Value<String> syncStatus,
   Value<DateTime?> deletedAt,
   Value<DateTime> updatedAt,
@@ -2507,6 +2595,12 @@ class $$HousePinsTableFilterComposer
 
   ColumnFilters<String> get assignee => $composableBuilder(
       column: $table.assignee, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get recipientName => $composableBuilder(
+      column: $table.recipientName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get recipientRole => $composableBuilder(
+      column: $table.recipientRole, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnFilters(column));
@@ -2582,6 +2676,14 @@ class $$HousePinsTableOrderingComposer
   ColumnOrderings<String> get assignee => $composableBuilder(
       column: $table.assignee, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get recipientName => $composableBuilder(
+      column: $table.recipientName,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get recipientRole => $composableBuilder(
+      column: $table.recipientRole,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => ColumnOrderings(column));
 
@@ -2655,6 +2757,12 @@ class $$HousePinsTableAnnotationComposer
   GeneratedColumn<String> get assignee =>
       $composableBuilder(column: $table.assignee, builder: (column) => column);
 
+  GeneratedColumn<String> get recipientName => $composableBuilder(
+      column: $table.recipientName, builder: (column) => column);
+
+  GeneratedColumn<String> get recipientRole => $composableBuilder(
+      column: $table.recipientRole, builder: (column) => column);
+
   GeneratedColumn<String> get syncStatus => $composableBuilder(
       column: $table.syncStatus, builder: (column) => column);
 
@@ -2706,6 +2814,8 @@ class $$HousePinsTableTableManager extends RootTableManager<
             Value<String?> photoPath = const Value.absent(),
             Value<String?> photoDriveId = const Value.absent(),
             Value<String> assignee = const Value.absent(),
+            Value<String> recipientName = const Value.absent(),
+            Value<String> recipientRole = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
@@ -2730,6 +2840,8 @@ class $$HousePinsTableTableManager extends RootTableManager<
             photoPath: photoPath,
             photoDriveId: photoDriveId,
             assignee: assignee,
+            recipientName: recipientName,
+            recipientRole: recipientRole,
             syncStatus: syncStatus,
             deletedAt: deletedAt,
             updatedAt: updatedAt,
@@ -2754,6 +2866,8 @@ class $$HousePinsTableTableManager extends RootTableManager<
             Value<String?> photoPath = const Value.absent(),
             Value<String?> photoDriveId = const Value.absent(),
             Value<String> assignee = const Value.absent(),
+            Value<String> recipientName = const Value.absent(),
+            Value<String> recipientRole = const Value.absent(),
             Value<String> syncStatus = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
             required DateTime updatedAt,
@@ -2778,6 +2892,8 @@ class $$HousePinsTableTableManager extends RootTableManager<
             photoPath: photoPath,
             photoDriveId: photoDriveId,
             assignee: assignee,
+            recipientName: recipientName,
+            recipientRole: recipientRole,
             syncStatus: syncStatus,
             deletedAt: deletedAt,
             updatedAt: updatedAt,

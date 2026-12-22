@@ -279,6 +279,123 @@ class SmartSearchHelper {
     'ถ.',
   };
 
+  static const List<String> knownRecipientRoles = [
+    'เจ้าบ้าน',
+    'จำเลย',
+    'โจทก์',
+    'พยาน',
+    'ผู้รับมอบอำนาจ',
+    'ผู้ใหญ่บ้าน',
+    'กำนัน',
+    'คู่สมรส',
+    'บิดา',
+    'มารดา',
+    'บุตร',
+    'ญาติ',
+    'ผู้อยู่อาศัย',
+    'ผู้ประกัน',
+    'ทนายความ',
+    'พนักงาน',
+  ];
+
+  /// Intelligently parses natural Thai voice dictation into structured pin form fields.
+  /// Example:
+  /// `"บ้านเลขที่ 45/2 หมู่ 2 ซอย 5 ถนนมิตรภาพ ตำบลโสกนกเต็น อำเภอพล ชื่อ สมชาย ใจดี ฐานะ จำเลย หมายเหตุ บ้านสีขาว"`
+  static ({
+    String houseNo,
+    String moo,
+    String soi,
+    String road,
+    String subdistrict,
+    String district,
+    String recipientName,
+    String recipientRole,
+    String note,
+  }) parseVoicePinForm(String raw) {
+    var text = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty) {
+      return (
+        houseNo: '',
+        moo: '',
+        soi: '',
+        road: '',
+        subdistrict: '',
+        district: '',
+        recipientName: '',
+        recipientRole: '',
+        note: '',
+      );
+    }
+
+    // Normalize spoken Thai numerals after หมู่/หมู่ที่
+    text = text.replaceAllMapped(
+      RegExp(r'(?:หมู่ที่|หมู่)\s*(สิบ|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)(?=\s|$)'),
+      (m) => 'หมู่ ${_thaiSpokenNumbers[m.group(1)] ?? m.group(1)}',
+    );
+    // Normalize Thai "ทับ" inside house number e.g. "45 ทับ 2" -> "45/2"
+    text = text.replaceAllMapped(
+      RegExp(r'(\d+)\s*ทับ\s*(\d+)'),
+      (m) => '${m.group(1)}/${m.group(2)}',
+    );
+
+    const stopLookahead =
+        r'(?=\s+(?:บ้านเลขที่|หมู่ที่|หมู่|ม\.|ซอย|ซ\.|ถนน|ถ\.|ตำบล|ต\.|อำเภอ|อ\.|จังหวัด|จ\.|ชื่อผู้รับ|ผู้รับ|ชื่อ|ฐานะที่เกี่ยวข้อง|ฐานะ|เกี่ยวข้องเป็น|เกี่ยวข้อง|เป็น|หมายเหตุ|บันทึก)|$)';
+
+    String extract(RegExp pattern) {
+      final m = pattern.firstMatch(text);
+      return m?.group(1)?.trim() ?? '';
+    }
+
+    // 1. House number (explicit "บ้านเลขที่ ..." or leading number like "45/2 หมู่ 2")
+    var houseNo = extract(RegExp(r'บ้านเลขที่\s*([0-9]+(?:/[0-9]+)?)'));
+    if (houseNo.isEmpty) {
+      houseNo = extract(RegExp(r'^([0-9]+(?:/[0-9]+)?)(?=\s|$)'));
+    }
+
+    // 2. Moo
+    final moo = extract(RegExp(r'(?:หมู่ที่|หมู่|ม\.)\s*(\d+)'));
+
+    // 3. Soi & Road
+    final soi = extract(RegExp('(?:ซอย|ซ\\.)\\s*(.+?)$stopLookahead'));
+    final road = extract(RegExp('(?:ถนน|ถ\\.)\\s*(.+?)$stopLookahead'));
+
+    // 4. Subdistrict & District
+    final subdistrict = extract(RegExp('(?:ตำบล|ต\\.)\\s*([^\\s]+?)\\s*$stopLookahead'));
+    final district = extract(RegExp('(?:อำเภอ|อ\\.)\\s*([^\\s]+?)\\s*$stopLookahead'));
+
+    // 5. Recipient Name
+    final recipientName =
+        extract(RegExp('(?:ชื่อผู้รับ|ผู้รับ|ชื่อ)\\s*(.+?)$stopLookahead'));
+
+    // 6. Recipient Role (explicit keyword OR known role fallback)
+    var recipientRole = extract(
+      RegExp('(?:ฐานะที่เกี่ยวข้อง|ฐานะ|เกี่ยวข้องเป็น|เกี่ยวข้อง|เป็น)\\s*(.+?)$stopLookahead'),
+    );
+    if (recipientRole.isEmpty) {
+      for (final role in knownRecipientRoles) {
+        if (text.contains(role)) {
+          recipientRole = role;
+          break;
+        }
+      }
+    }
+
+    // 7. Note
+    final note = extract(RegExp(r'(?:หมายเหตุ|บันทึก)\s*(.+)$'));
+
+    return (
+      houseNo: houseNo,
+      moo: moo,
+      soi: soi,
+      road: road,
+      subdistrict: subdistrict,
+      district: district,
+      recipientName: recipientName,
+      recipientRole: recipientRole,
+      note: note,
+    );
+  }
+
   /// Splits [raw] into search token groups, where each group is a list of
   /// alternative Thai/English forms (OR within a group, AND across groups).
   static List<List<String>> expandTokenGroups(String raw) {

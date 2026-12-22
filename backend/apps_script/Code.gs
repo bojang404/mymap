@@ -8,8 +8,8 @@ const LOCK_TIMEOUT_MS = 30000;
 const HEADERS = [
   'id', 'version', 'house_no', 'moo', 'soi', 'road', 'subdistrict', 'district',
   'province', 'zone_code', 'ref_code', 'lat', 'lng', 'gps_accuracy',
-  'visit_status', 'assignee', 'note', 'photo_drive_id', 'deleted_at', 'updated_at',
-  'updated_by_device', 'last_idempotency_key'
+  'visit_status', 'recipient_name', 'recipient_role', 'assignee', 'note',
+  'photo_drive_id', 'deleted_at', 'updated_at', 'updated_by_device', 'last_idempotency_key'
 ];
 const PHOTO_DRIVE_ID_COL = HEADERS.indexOf('photo_drive_id');
 
@@ -427,6 +427,8 @@ function toRow(rec, version, nowIso, deviceId, key) {
     rec.lng !== undefined && rec.lng !== null ? rec.lng : '',
     rec.gps_accuracy !== undefined && rec.gps_accuracy !== null ? rec.gps_accuracy : '',
     rec.visit_status || 'PENDING_VISIT',
+    rec.recipient_name || '',
+    rec.recipient_role || '',
     rec.assignee || '',
     rec.note || '',
     rec.photo_drive_id || '',

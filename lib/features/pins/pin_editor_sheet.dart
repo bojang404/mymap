@@ -11,10 +11,23 @@ import '../../core/io/camera_photo_service.dart';
 import '../../core/io/pdf_report_service.dart';
 import '../../core/io/pin_import_service.dart';
 import '../../core/io/thai_address_parser.dart';
+import '../../core/search/smart_search_helper.dart';
+import '../../core/search/voice_search_service.dart';
 import 'qr_share_sheet.dart';
 
 export '../../core/io/thai_address_parser.dart'
     show combineRoadAndSoi, parseRoadAndSoi, parseThaiAddressPrefill;
+
+const List<String> kQuickRecipientRoles = [
+  'เจ้าบ้าน',
+  'จำเลย',
+  'โจทก์',
+  'พยาน',
+  'ผู้รับมอบอำนาจ',
+  'ญาติ/คู่สมรส',
+  'ผู้ใหญ่บ้าน',
+  'ผู้อยู่อาศัย',
+];
 
 const List<String> kQuickFieldNotes = [
   'บ้านปิด',
@@ -124,11 +137,14 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
   late final TextEditingController _districtCtrl;
   late final TextEditingController _refCodeCtrl;
   late final TextEditingController _assigneeCtrl;
+  late final TextEditingController _recipientNameCtrl;
+  late final TextEditingController _recipientRoleCtrl;
   late final TextEditingController _noteCtrl;
   late final TextEditingController _latCtrl;
   late final TextEditingController _lngCtrl;
 
   final _photoService = const CameraPhotoService();
+  final _voiceService = const VoiceSearchService();
   String? _zoneCode;
   String _visitStatus = 'PENDING_VISIT';
   double? _gpsAccuracy;
@@ -158,6 +174,8 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     _assigneeCtrl = TextEditingController(
       text: p != null ? p.assignee : AppPreferences.defaultAssignee,
     );
+    _recipientNameCtrl = TextEditingController(text: p?.recipientName ?? '');
+    _recipientRoleCtrl = TextEditingController(text: p?.recipientRole ?? '');
     _noteCtrl = TextEditingController(text: p?.note ?? widget.initialNote ?? '');
 
     final lat = p?.lat ?? widget.initialLat;
@@ -223,6 +241,8 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     _districtCtrl.dispose();
     _refCodeCtrl.dispose();
     _assigneeCtrl.dispose();
+    _recipientNameCtrl.dispose();
+    _recipientRoleCtrl.dispose();
     _noteCtrl.dispose();
     _latCtrl.dispose();
     _lngCtrl.dispose();
@@ -387,6 +407,8 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
             _photoPath == existing?.photoPath ? existing?.photoDriveId : null,
           ),
           assignee: Value(_assigneeCtrl.text.trim()),
+          recipientName: Value(_recipientNameCtrl.text.trim()),
+          recipientRole: Value(_recipientRoleCtrl.text.trim()),
           syncStatus: const Value('PENDING'),
           deletedAt: const Value(null),
           updatedAt: Value(DateTime.now().toUtc()),
@@ -427,6 +449,84 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
       }
     }
     return null;
+  }
+
+  Future<void> _dictateSingleField(TextEditingController ctrl, String prompt) async {
+    FocusScope.of(context).unfocus();
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    final res = await _voiceService.listen(prompt: prompt);
+    if (!mounted) return;
+    if (res.errorMessage != null) {
+      _showSnack(res.errorMessage!);
+      return;
+    }
+    if (!res.hasText) return;
+    setState(() => ctrl.text = res.text!.trim());
+  }
+
+  Future<void> _dictateSmartPinForm() async {
+    FocusScope.of(context).unfocus();
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    final res = await _voiceService.listen(
+      prompt: 'พูดข้อมูล เช่น บ้านเลขที่ 45 หมู่ 2 ซอย 5 ชื่อ สมชาย ฐานะ จำเลย...',
+    );
+    if (!mounted) return;
+    if (res.errorMessage != null) {
+      _showSnack(res.errorMessage!);
+      return;
+    }
+    if (!res.hasText) return;
+    final spoken = res.text!;
+    final parsed = SmartSearchHelper.parseVoicePinForm(spoken);
+    final filled = <String>[];
+    setState(() {
+      if (parsed.houseNo.isNotEmpty) {
+        _houseNoCtrl.text = parsed.houseNo;
+        filled.add('บ้านเลขที่');
+      }
+      if (parsed.moo.isNotEmpty) {
+        _mooCtrl.text = parsed.moo;
+        filled.add('หมู่');
+      }
+      if (parsed.soi.isNotEmpty) {
+        _soiCtrl.text = parsed.soi;
+        filled.add('ซอย');
+      }
+      if (parsed.road.isNotEmpty) {
+        _roadCtrl.text = parsed.road;
+        filled.add('ถนน');
+      }
+      if (parsed.subdistrict.isNotEmpty) {
+        _subdistrictCtrl.text = parsed.subdistrict;
+        filled.add('ตำบล');
+      }
+      if (parsed.district.isNotEmpty) {
+        _districtCtrl.text = parsed.district;
+        filled.add('อำเภอ');
+      }
+      if (parsed.recipientName.isNotEmpty) {
+        _recipientNameCtrl.text = parsed.recipientName;
+        filled.add('ชื่อผู้รับ');
+      }
+      if (parsed.recipientRole.isNotEmpty) {
+        _recipientRoleCtrl.text = parsed.recipientRole;
+        filled.add('ฐานะ');
+      }
+      if (parsed.note.isNotEmpty) {
+        _noteCtrl.text = parsed.note;
+        filled.add('หมายเหตุ');
+      }
+    });
+    if (filled.isEmpty) {
+      setState(() {
+        _noteCtrl.text = _noteCtrl.text.trim().isEmpty
+            ? spoken.trim()
+            : '${_noteCtrl.text.trim()}, ${spoken.trim()}';
+      });
+      _showSnack('บันทึกข้อความลงหมายเหตุแล้ว: "$spoken"');
+    } else {
+      _showSnack('กรอกอัตโนมัติแล้ว (${filled.join(', ')})');
+    }
   }
 
   void _appendQuickNote(String tag) {
@@ -489,6 +589,16 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
+                  FilledButton.tonalIcon(
+                    onPressed: _dictateSmartPinForm,
+                    icon: const Icon(Icons.mic, size: 17),
+                    label: const Text('กรอกด้วยเสียง', style: TextStyle(fontSize: 12.5)),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   if (isEdit) ...[
                     IconButton(
                       tooltip: 'แชร์ QR ออฟไลน์',
@@ -690,6 +800,53 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                         label: Text(tag, style: const TextStyle(fontSize: 12)),
                         visualDensity: VisualDensity.compact,
                         onPressed: () => _appendQuickNote(tag),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _recipientNameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'ชื่อผู้รับ',
+                  hintText: 'เช่น นายสมชาย ใจดี',
+                  prefixIcon: const Icon(Icons.person_outline, size: 18),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  suffixIcon: IconButton(
+                    tooltip: 'พูดชื่อผู้รับ',
+                    icon: const Icon(Icons.mic_none, size: 19),
+                    onPressed: () => _dictateSingleField(_recipientNameCtrl, 'พูดชื่อผู้รับ...'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _recipientRoleCtrl,
+                decoration: InputDecoration(
+                  labelText: 'ฐานะที่เกี่ยวข้อง',
+                  hintText: 'เช่น เจ้าบ้าน, จำเลย, โจทก์, พยาน, ผู้รับมอบอำนาจ',
+                  prefixIcon: const Icon(Icons.assignment_ind_outlined, size: 18),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  suffixIcon: IconButton(
+                    tooltip: 'พูดฐานะที่เกี่ยวข้อง',
+                    icon: const Icon(Icons.mic_none, size: 19),
+                    onPressed: () => _dictateSingleField(_recipientRoleCtrl, 'พูดฐานะที่เกี่ยวข้อง...'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: kQuickRecipientRoles
+                    .map(
+                      (role) => ChoiceChip(
+                        label: Text(role, style: const TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        selected: _recipientRoleCtrl.text.trim() == role,
+                        onSelected: (_) => setState(() => _recipientRoleCtrl.text = role),
                       ),
                     )
                     .toList(growable: false),
