@@ -84,6 +84,56 @@ class SupabaseSyncService {
     }
   }
 
+  /// Fetches active court officers from Supabase `rpc/list_officers`
+  /// (safe public RPC that never exposes `pin_hash`), falling back to distinct
+  /// `officer_name` values in `delivery_records` if the RPC is unavailable.
+  Future<List<({String officerName, String deliveryArea, String role})>> fetchOfficers() async {
+    if (!isConfigured) return const [];
+    try {
+      final res = await _dio.post<dynamic>(
+        '$_supabaseUrl/rest/v1/rpc/list_officers',
+        data: '{}',
+        options: Options(headers: _headers),
+      );
+      if (res.data is List) {
+        final out = <({String officerName, String deliveryArea, String role})>[];
+        for (final item in res.data as List) {
+          if (item is! Map) continue;
+          final name = (item['officerName'] ?? item['officer_name'] ?? '').toString().trim();
+          if (name.isEmpty) continue;
+          out.add((
+            officerName: name,
+            deliveryArea: (item['deliveryArea'] ?? item['delivery_area'] ?? '').toString().trim(),
+            role: (item['role'] ?? 'officer').toString().trim(),
+          ));
+        }
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {
+      // Fall through to distinct officer_name scan
+    }
+
+    try {
+      final res = await _dio.get<dynamic>(
+        '$_supabaseUrl/rest/v1/delivery_records?select=officer_name&limit=300',
+        options: Options(headers: _headers),
+      );
+      if (res.data is List) {
+        final names = <String>{};
+        for (final item in res.data as List) {
+          if (item is! Map) continue;
+          final n = (item['officer_name'] ?? '').toString().trim();
+          if (n.isNotEmpty && n != 'ไม่ระบุเจ้าหน้าที่') names.add(n);
+        }
+        final sorted = names.toList()..sort();
+        return sorted
+            .map((n) => (officerName: n, deliveryArea: '', role: 'officer'))
+            .toList(growable: false);
+      }
+    } catch (_) {}
+    return const [];
+  }
+
   /// Splits `refCode` formatted as `"ผบE 999/2569 / แดง:ผบE 45/2569"` into
   /// `(blackCase, redCase)` without cutting the Buddhist year after `/`.
   static ({String blackCase, String redCase}) splitCaseNumbers(String? refCode) {
@@ -241,7 +291,7 @@ class SupabaseSyncService {
       };
       final cleanOfficer = officerFilter.trim();
       if (cleanOfficer.isNotEmpty) {
-        queryParams['officer_name'] = 'eq.$cleanOfficer';
+        queryParams['officer_name'] = 'ilike.*$cleanOfficer*';
       }
 
       final uri = Uri.parse('$_supabaseUrl/rest/v1/delivery_records')
@@ -415,7 +465,10 @@ class SupabaseSyncService {
     final cleanOfficer = officerFilter.trim();
     final pending = allActive.where((p) {
       if (p.visitStatus != 'PENDING_VISIT') return false;
-      if (cleanOfficer.isNotEmpty && p.assignee.trim() != cleanOfficer) return false;
+      if (cleanOfficer.isNotEmpty &&
+          !p.assignee.trim().toLowerCase().contains(cleanOfficer.toLowerCase())) {
+        return false;
+      }
       return true;
     }).toList();
     return (

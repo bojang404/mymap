@@ -309,6 +309,78 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     }
   }
 
+  Future<void> _pickOfficerFromSupabase() async {
+    await _saveSettings(showToast: false);
+    setState(() => _testingConnection = true);
+    try {
+      final officers = await _buildSupabaseService().fetchOfficers();
+      if (!mounted) return;
+      if (officers.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('ไม่พบรายชื่อผู้ส่งหมายใน Court Pin Map — ตรวจสอบ URL/Key หรือเน็ต'),
+          ),
+        );
+        return;
+      }
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.65),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'เลือกชื่อผู้ส่งหมายจาก Court Pin Map',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: officers.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (ctx, i) {
+                      final o = officers[i];
+                      final selected = _assigneeCtrl.text.trim() == o.officerName;
+                      return ListTile(
+                        leading: Icon(
+                          selected ? Icons.check_circle : Icons.badge_outlined,
+                          color: selected ? Colors.teal : null,
+                        ),
+                        title: Text(o.officerName),
+                        subtitle: o.deliveryArea.isNotEmpty ? Text(o.deliveryArea) : null,
+                        onTap: () => Navigator.of(ctx).pop(o.officerName),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (picked != null && picked.isNotEmpty && mounted) {
+        await AppPreferences.setDefaultAssignee(widget.db, picked);
+        await widget.db.setSyncMeta(SupabaseSyncService.metaFilterByOfficer, 'true');
+        setState(() {
+          _assigneeCtrl.text = picked;
+          _supabaseFilterByOfficer = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ตั้งชื่อผู้ส่งหมายเป็น "$picked" และเปิดกรองเฉพาะงานของฉันแล้ว')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _testingConnection = false);
+    }
+  }
+
   Future<void> _pullSupabaseMissionQueue() async {
     await _saveSettings(showToast: false);
     setState(() => _supabaseSyncing = true);
@@ -559,7 +631,20 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                               next ? 'true' : 'false',
                             );
                           },
-                          title: const Text('ดึงเฉพาะหมายของเจ้าหน้าที่ตามชื่อที่ตั้งไว้ด้านล่าง'),
+                          title: Text(
+                            _assigneeCtrl.text.trim().isNotEmpty
+                                ? 'ซิงก์เฉพาะหมายของ "${_assigneeCtrl.text.trim()}"'
+                                : 'ดึงเฉพาะหมายของเจ้าหน้าที่ตามชื่อที่ตั้งไว้',
+                          ),
+                          secondary: OutlinedButton.icon(
+                            onPressed: _testingConnection ? null : _pickOfficerFromSupabase,
+                            icon: const Icon(Icons.badge_outlined, size: 16),
+                            label: const Text('เลือกชื่อ', style: TextStyle(fontSize: 12)),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            ),
+                          ),
                         ),
                         Wrap(
                           spacing: 8,

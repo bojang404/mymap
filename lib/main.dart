@@ -131,6 +131,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _syncing = false;
   String _searchQuery = '';
   String? _listStatusFilter; // null, 'PENDING_VISIT', 'VISITED', 'PENDING_SYNC'
+  bool _onlyMyAssignee = false;
   bool _sortByNearest = false;
   Position? _userGps;
   Timer? _searchDebounce;
@@ -1086,6 +1087,16 @@ class _HomeShellState extends State<HomeShell> {
               _listFilterChip('เยี่ยมแล้ว', 'VISITED'),
               const SizedBox(width: 6),
               _listFilterChip('รอซิงก์', 'PENDING_SYNC'),
+              if (AppPreferences.defaultAssignee.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                FilterChip(
+                  avatar: const Icon(Icons.badge_outlined, size: 16),
+                  label: const Text('งานของฉัน'),
+                  visualDensity: VisualDensity.compact,
+                  selected: _onlyMyAssignee,
+                  onSelected: (v) => setState(() => _onlyMyAssignee = v),
+                ),
+              ],
               const SizedBox(width: 6),
               FilterChip(
                 avatar: const Icon(Icons.near_me_outlined, size: 16),
@@ -1187,12 +1198,16 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   List<HousePin> _filterPins(List<HousePin> pins) {
-    final filtered = switch (_listStatusFilter) {
+    final statusFiltered = switch (_listStatusFilter) {
       'PENDING_VISIT' => pins.where((p) => p.visitStatus == 'PENDING_VISIT').toList(),
       'VISITED' => pins.where((p) => p.visitStatus == 'VISITED').toList(),
       'PENDING_SYNC' => pins.where((p) => p.syncStatus == 'PENDING').toList(),
       _ => List<HousePin>.from(pins),
     };
+    final me = AppPreferences.defaultAssignee.trim().toLowerCase();
+    final filtered = (_onlyMyAssignee && me.isNotEmpty)
+        ? statusFiltered.where((p) => p.assignee.trim().toLowerCase().contains(me)).toList()
+        : statusFiltered;
     if (_sortByNearest && _userGps != null) {
       final lat = _userGps!.latitude;
       final lng = _userGps!.longitude;

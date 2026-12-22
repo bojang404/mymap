@@ -30,6 +30,20 @@ class _FakeSupabaseAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    if (options.method == 'POST' && options.path.contains('rpc/list_officers')) {
+      final officers = [
+        {
+          'id': 'o1',
+          'username': 'naruya',
+          'officerName': 'นางนฤยา ประชานันท์',
+          'deliveryArea': 'อ.ชนบท, อ.พล',
+          'role': 'officer',
+        },
+      ];
+      return ResponseBody.fromString(jsonEncode(officers), 200, headers: {
+        Headers.contentTypeHeader: ['application/json'],
+      });
+    }
     if (options.method == 'POST' || options.method == 'DELETE') {
       return ResponseBody.fromString('', 200, headers: {
         Headers.contentTypeHeader: ['application/json'],
@@ -186,5 +200,17 @@ void main() {
     // Verify village_overrides was synced into place_landmarks
     final landmarks = await db.searchLandmarks('บ้านเมืองพล', limit: 5);
     expect(landmarks.any((l) => l.id == 'cpm_ov_ov1'), isTrue);
+
+    // Verify fetchOfficers reads rpc/list_officers and syncNow uses ilike officer filter
+    final officers = await svc.fetchOfficers();
+    expect(officers.length, 1);
+    expect(officers.first.officerName, 'นางนฤยา ประชานันท์');
+    expect(officers.first.deliveryArea, 'อ.ชนบท, อ.พล');
+
+    await svc.syncNow(officerFilter: 'นฤยา');
+    final filteredGet = adapter.requests.lastWhere(
+      (r) => r.method == 'GET' && r.path.contains('delivery_records'),
+    );
+    expect(filteredGet.uri.queryParameters['officer_name'], 'ilike.*นฤยา*');
   });
 }

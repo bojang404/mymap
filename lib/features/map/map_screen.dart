@@ -2856,6 +2856,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         selected: _hasActiveFilter,
                         onTap: _openFilterSheet,
                       ),
+                      if (AppPreferences.defaultAssignee.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _mapQuickPill(
+                          icon: Icons.badge_outlined,
+                          label: 'งานของฉัน',
+                          selected: _selectedAssignee == AppPreferences.defaultAssignee,
+                          onTap: () async {
+                            HapticFeedback.selectionClick();
+                            final me = AppPreferences.defaultAssignee;
+                            final next = _selectedAssignee == me ? null : me;
+                            setState(() => _selectedAssignee = next);
+                            await _loader?.setAdminFilters(
+                              district: _selectedDistrict,
+                              subdistrict: _selectedSubdistrict,
+                              assignee: _selectedAssignee,
+                            );
+                          },
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       _mapQuickPill(
                         icon: (_showPois && _enabledPoiCategories.isNotEmpty)
