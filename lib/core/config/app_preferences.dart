@@ -8,6 +8,25 @@ class AppPreferences {
   static const String metaTtsSpeechRate = 'pref_tts_speech_rate';
   static const String metaDefaultAssignee = 'pref_default_assignee';
   static const String metaPhotoWatermark = 'pref_photo_watermark';
+  static const String metaPoiCategories = 'pref_poi_categories_v1';
+
+  static const Set<String> defaultPoiCategories = {
+    'government',
+    'school',
+    'fuel',
+    'market',
+    'restaurant',
+    'justice',
+    'hospital',
+    'temple',
+    'cafe',
+    'lodging',
+    'auto',
+    'tourism',
+  };
+
+  /// Selected POI & village categories to show on the map.
+  static Set<String> enabledPoiCategories = Set<String>.from(defaultPoiCategories);
 
   /// Proximity radar radius in meters (`0` disables the radar alert).
   static double proximityAlertMeters = 300.0;
@@ -41,6 +60,12 @@ class AppPreferences {
     if (wm != null) {
       photoWatermarkEnabled = wm != 'false';
     }
+    final cats = await db.getSyncMeta(metaPoiCategories);
+    if (cats != null) {
+      enabledPoiCategories = cats.trim().isEmpty
+          ? <String>{}
+          : cats.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    }
   }
 
   static Future<void> setProximityAlertMeters(AppDatabase db, double meters) async {
@@ -61,5 +86,10 @@ class AppPreferences {
   static Future<void> setPhotoWatermarkEnabled(AppDatabase db, bool enabled) async {
     photoWatermarkEnabled = enabled;
     await db.setSyncMeta(metaPhotoWatermark, enabled ? 'true' : 'false');
+  }
+
+  static Future<void> setEnabledPoiCategories(AppDatabase db, Set<String> categories) async {
+    enabledPoiCategories = Set<String>.from(categories);
+    await db.setSyncMeta(metaPoiCategories, enabledPoiCategories.join(','));
   }
 }

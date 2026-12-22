@@ -56,6 +56,7 @@ class ViewportPinLoader {
   String? _subdistrictFilter;
   String? _assigneeFilter;
   bool _showPois = true;
+  Set<String>? _poiCategories;
 
   String? get zoneFilter => _zoneFilter;
   String? get visitStatusFilter => _visitStatusFilter;
@@ -63,6 +64,7 @@ class ViewportPinLoader {
   String? get subdistrictFilter => _subdistrictFilter;
   String? get assigneeFilter => _assigneeFilter;
   bool get showPois => _showPois;
+  Set<String>? get poiCategories => _poiCategories;
 
   /// Registers the clustered GeoJSON source and its MapLibre layers.
   /// Call once inside `MapLibreMap.onStyleLoadedCallback`.
@@ -205,6 +207,10 @@ class ViewportPinLoader {
           '#455a64',
           'tourism',
           '#2e7d32',
+          'moo_village',
+          '#00897b',
+          'community',
+          '#00695c',
           '#00838f',
         ],
         circleRadius: 6.0,
@@ -300,6 +306,14 @@ class ViewportPinLoader {
     }
   }
 
+  /// Updates the active POI & village category filter set and refreshes immediately.
+  Future<void> setPoiCategories(Set<String>? categories) async {
+    _poiCategories = categories == null ? null : Set<String>.from(categories);
+    if (_initialized) {
+      await refreshNow();
+    }
+  }
+
   /// Updates the optional zone filter (e.g. `Z01`–`Z23`) and refreshes immediately.
   Future<void> setZoneFilter(String? zoneCode) async {
     _zoneFilter = (zoneCode == null || zoneCode.isEmpty) ? null : zoneCode;
@@ -381,6 +395,7 @@ class ViewportPinLoader {
           west: west,
           north: north,
           east: east,
+          categories: _poiCategories,
           limit: LowRamConfig.highRamMode ? 350 : 180,
         );
         if (!_disposed && seq == _loadSeq) {

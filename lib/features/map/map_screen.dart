@@ -110,6 +110,7 @@ class _MapScreenState extends State<MapScreen> {
   bool _satelliteMode = false;
   bool _darkMode = false;
   bool _showPois = true;
+  Set<String> _enabledPoiCategories = Set<String>.from(AppPreferences.enabledPoiCategories);
   CameraPosition? _savedCamera;
   bool _myLocationEnabled = false;
   bool _locatingGps = false;
@@ -2211,6 +2212,7 @@ class _MapScreenState extends State<MapScreen> {
               await _loader?.setVisitStatusFilter(_selectedVisitStatus);
             }
             if (_showPois) {
+              await _loader?.setPoiCategories(_enabledPoiCategories);
               await _loader?.setShowPois(true);
             }
             if (_activeRoute != null) {
@@ -2508,10 +2510,16 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                       const SizedBox(width: 8),
                       _mapQuickPill(
-                        icon: _showPois ? Icons.place : Icons.place_outlined,
-                        label: 'จุดสำคัญ',
-                        selected: _showPois,
-                        onTap: _toggleShowPois,
+                        icon: (_showPois && _enabledPoiCategories.isNotEmpty)
+                            ? Icons.place
+                            : Icons.place_outlined,
+                        label: (!_showPois || _enabledPoiCategories.isEmpty)
+                            ? 'จุดสำคัญ (ปิด)'
+                            : _enabledPoiCategories.length == _poiCategoryOptions.length
+                                ? 'จุดสำคัญ (ทั้งหมด)'
+                                : 'จุดสำคัญ (${_enabledPoiCategories.length})',
+                        selected: _showPois && _enabledPoiCategories.isNotEmpty,
+                        onTap: _openPoiFilterSheet,
                       ),
                       const SizedBox(width: 8),
                       _mapQuickPill(
@@ -3285,6 +3293,153 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  static const List<({String id, String label, IconData icon, Color color})> _poiCategoryOptions = [
+    (id: 'village', label: 'หมู่บ้าน / ชุมชน', icon: Icons.holiday_village_outlined, color: Color(0xFF00897B)),
+    (id: 'government', label: 'ราชการ / ตำรวจ', icon: Icons.account_balance_outlined, color: Color(0xFF1565C0)),
+    (id: 'school', label: 'โรงเรียน', icon: Icons.school_outlined, color: Color(0xFF7B1FA2)),
+    (id: 'fuel', label: 'ปั๊มน้ำมัน', icon: Icons.local_gas_station_outlined, color: Color(0xFFE64A19)),
+    (id: 'market', label: '7-11 / ห้าง / ตลาด', icon: Icons.storefront_outlined, color: Color(0xFF00838F)),
+    (id: 'restaurant', label: 'ร้านอาหาร', icon: Icons.restaurant_outlined, color: Color(0xFFD84315)),
+    (id: 'justice', label: 'ศาล / ยุติธรรม', icon: Icons.gavel_outlined, color: Color(0xFF311B92)),
+    (id: 'hospital', label: 'โรงพยาบาล', icon: Icons.local_hospital_outlined, color: Color(0xFFC62828)),
+    (id: 'temple', label: 'วัด / ศาสนสถาน', icon: Icons.temple_buddhist_outlined, color: Color(0xFFF9A825)),
+    (id: 'cafe', label: 'คาเฟ่ / กาแฟ', icon: Icons.local_cafe_outlined, color: Color(0xFF6D4C41)),
+    (id: 'lodging', label: 'โรงแรม / ที่พัก', icon: Icons.hotel_outlined, color: Color(0xFF5E35B1)),
+    (id: 'auto', label: 'อู่ซ่อมรถ / EV', icon: Icons.car_repair_outlined, color: Color(0xFF455A64)),
+    (id: 'tourism', label: 'ท่องเที่ยว / สวน', icon: Icons.park_outlined, color: Color(0xFF2E7D32)),
+  ];
+
+  Future<void> _applyPoiSelection({
+    required bool showPois,
+    required Set<String> categories,
+  }) async {
+    setState(() {
+      _showPois = showPois;
+      _enabledPoiCategories = Set<String>.from(categories);
+    });
+    await AppPreferences.setEnabledPoiCategories(widget.db, _enabledPoiCategories);
+    await _loader?.setPoiCategories(_enabledPoiCategories);
+    await _loader?.setShowPois(_showPois && _enabledPoiCategories.isNotEmpty);
+  }
+
+  Future<void> _openPoiFilterSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> updateSelection(bool show, Set<String> cats) async {
+            await _applyPoiSelection(showPois: show, categories: cats);
+            setSheetState(() {});
+          }
+
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.78),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.place, color: Colors.teal),
+                      title: const Text(
+                        'แสดงจุดสำคัญและหมู่บ้านบนแผนที่',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        !_showPois || _enabledPoiCategories.isEmpty
+                            ? 'ปิดการแสดงจุดสำคัญอยู่'
+                            : 'กำลังแสดง ${_enabledPoiCategories.length} หมวดหมู่',
+                      ),
+                      value: _showPois && _enabledPoiCategories.isNotEmpty,
+                      onChanged: (v) async {
+                        if (v) {
+                          final nextCats = _enabledPoiCategories.isEmpty
+                              ? Set<String>.from(AppPreferences.defaultPoiCategories)
+                              : _enabledPoiCategories;
+                          await updateSelection(true, nextCats);
+                        } else {
+                          await updateSelection(false, _enabledPoiCategories);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text('พรีเซ็ตด่วน', style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          label: const Text('งานลงพื้นที่', style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => updateSelection(
+                            true,
+                            {'village', 'government', 'school', 'fuel', 'market', 'justice', 'hospital'},
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text('เดินทาง / ขับรถ', style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => updateSelection(
+                            true,
+                            {'fuel', 'market', 'restaurant', 'cafe', 'auto'},
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text('เปิดทั้งหมด', style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => updateSelection(
+                            true,
+                            _poiCategoryOptions.map((e) => e.id).toSet(),
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text('ซ่อนทั้งหมด', style: TextStyle(fontSize: 12)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => updateSelection(false, <String>{}),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text('เลือกหมวดหมู่ที่ต้องการแสดง', style: Theme.of(ctx).textTheme.labelLarge),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _poiCategoryOptions.map((opt) {
+                        final selected = _showPois && _enabledPoiCategories.contains(opt.id);
+                        return FilterChip(
+                          avatar: Icon(opt.icon, size: 16, color: selected ? opt.color : Colors.grey),
+                          label: Text(opt.label, style: const TextStyle(fontSize: 12.5)),
+                          visualDensity: VisualDensity.compact,
+                          selected: selected,
+                          onSelected: (on) async {
+                            final next = Set<String>.from(_enabledPoiCategories);
+                            if (on) {
+                              next.add(opt.id);
+                            } else {
+                              next.remove(opt.id);
+                            }
+                            await updateSelection(next.isNotEmpty, next);
+                          },
+                        );
+                      }).toList(growable: false),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

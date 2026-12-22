@@ -370,20 +370,35 @@ class AppDatabase extends _$AppDatabase {
     return (select(placeLandmarks)..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
-  /// Queries POIs (government, temple, school, fuel, hospital, market) inside
-  /// the visible map viewport, capped for low-RAM devices.
+  /// Queries POIs (and optional village/community points when `'village'` is in
+  /// [categories]) inside the visible map viewport, capped for low-RAM devices.
   Future<List<PlaceLandmark>> getPoisInBounds({
     required double south,
     required double west,
     required double north,
     required double east,
+    Set<String>? categories,
     int limit = 150,
-  }) {
+  }) async {
+    final List<String> dbTypes;
+    if (categories == null) {
+      dbTypes = poiCategories;
+    } else {
+      if (categories.isEmpty) return const [];
+      dbTypes = <String>[];
+      for (final c in categories) {
+        if (c == 'village') {
+          dbTypes.addAll(const ['moo_village', 'community']);
+        } else {
+          dbTypes.add(c);
+        }
+      }
+    }
     return (select(placeLandmarks)
           ..where((t) =>
               t.lat.isBetweenValues(south, north) &
               t.lng.isBetweenValues(west, east) &
-              t.placeType.isIn(poiCategories))
+              t.placeType.isIn(dbTypes))
           ..limit(limit))
         .get();
   }
