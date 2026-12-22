@@ -15,7 +15,9 @@ import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/camera_photo_service.dart';
 import '../../core/io/google_maps_io_service.dart';
+import '../../core/io/pdf_report_service.dart';
 import '../../core/map/map_pack_manager.dart';
+import '../../core/routing/mission_queue_service.dart';
 import '../../core/routing/route_service.dart';
 import '../../core/routing/trip_log_service.dart';
 import '../../core/search/smart_search_helper.dart';
@@ -23,6 +25,7 @@ import '../../core/search/voice_search_service.dart';
 import '../navigation/in_app_nav_controller.dart';
 import '../pins/pin_editor_sheet.dart';
 import '../pins/qr_share_sheet.dart';
+import '../routing/mission_queue_sheet.dart';
 import '../routing/multi_stop_sheet.dart';
 import 'viewport_pin_loader.dart';
 
@@ -89,8 +92,11 @@ class _MapScreenState extends State<MapScreen> {
   final _photoService = const CameraPhotoService();
   late final TripLogService _tripLogService;
   double _tripDistanceKm = 0.0;
-  List<HousePin> _missionQueue = const [];
+  List<MissionStop> _missionQueue = const [];
   int _missionIndex = 0;
+  int _missionVisitedCount = 0;
+  int _missionNotHomeCount = 0;
+  int _missionWaypointsDoneCount = 0;
   MapLibreMapController? _controller;
   ViewportPinLoader? _loader;
   ActiveMapStyle? _activeStyle;
@@ -130,6 +136,32 @@ class _MapScreenState extends State<MapScreen> {
     _tripLogService = TripLogService(widget.db);
     widget.focusRequest?.addListener(_onFocusRequested);
     _loadActiveStyle();
+    unawaited(_restoreMissionQueue());
+  }
+
+  Future<void> _restoreMissionQueue() async {
+    final saved = await MissionQueueService.load(widget.db);
+    if (!mounted || saved == null || saved.isEmpty) return;
+    setState(() {
+      _missionQueue = saved.stops;
+      _missionIndex = saved.currentIndex;
+      _missionVisitedCount = saved.visitedCount;
+      _missionNotHomeCount = saved.notHomeCount;
+      _missionWaypointsDoneCount = saved.waypointsDoneCount;
+    });
+  }
+
+  Future<void> _persistMissionQueue() async {
+    await MissionQueueService.save(
+      widget.db,
+      MissionQueueState(
+        stops: _missionQueue,
+        currentIndex: _missionIndex,
+        visitedCount: _missionVisitedCount,
+        notHomeCount: _missionNotHomeCount,
+        waypointsDoneCount: _missionWaypointsDoneCount,
+      ),
+    );
   }
 
   @override
@@ -792,9 +824,13 @@ class _MapScreenState extends State<MapScreen> {
       _activeRouteLabel = 'เส้นทาง ${res.orderedPins.length} หลัง';
       _activeRouteTarget = LatLng(res.orderedPins.last.lat, res.orderedPins.last.lng);
       _activeMultiStops = res.orderedPins.map((p) => (p.lat, p.lng)).toList();
-      _missionQueue = List<HousePin>.from(res.orderedPins);
+      _missionQueue = res.orderedPins.map(MissionStop.fromHousePin).toList();
       _missionIndex = 0;
+      _missionVisitedCount = 0;
+      _missionNotHomeCount = 0;
+      _missionWaypointsDoneCount = 0;
     });
+    unawaited(_persistMissionQueue());
     await _loader?.setRoutePolyline(pts);
 
     var south = pts.first.$1;
@@ -934,49 +970,58 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _handleMissionCheckIn(String status) async {
     if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
-    final pin = _missionQueue[_missionIndex];
+    final stop = _missionQueue[_missionIndex];
     final now = DateTime.now().toUtc();
 
-    await widget.db.insertVisitLog(
-      VisitLogsCompanion.insert(
-        id: const Uuid().v4(),
-        pinId: pin.id,
-        visitStatus: Value(status),
-        note: Value(status == 'NOT_HOME' ? 'ไม่พบตัว (ภารกิจประจำวัน)' : 'เยี่ยมแล้ว (ภารกิจประจำวัน)'),
-        assignee: Value(AppPreferences.defaultAssignee),
-        visitedAt: now,
-      ),
-    );
-    if (status == 'VISITED') {
-      await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id))).write(
-        HousePinsCompanion(
-          visitStatus: const Value('VISITED'),
-          syncStatus: const Value('PENDING'),
-          updatedAt: Value(now),
+    if (stop.isHousePin) {
+      await widget.db.insertVisitLog(
+        VisitLogsCompanion.insert(
+          id: const Uuid().v4(),
+          pinId: stop.pinId!,
+          visitStatus: Value(status),
+          note: Value(status == 'NOT_HOME' ? 'ไม่พบตัว (ภารกิจประจำวัน)' : 'เยี่ยมแล้ว (ภารกิจประจำวัน)'),
+          assignee: Value(AppPreferences.defaultAssignee),
+          visitedAt: now,
         ),
       );
-      await _loader?.refreshNow();
+      if (status == 'VISITED') {
+        _missionVisitedCount++;
+        await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(stop.pinId!))).write(
+          HousePinsCompanion(
+            visitStatus: const Value('VISITED'),
+            syncStatus: const Value('PENDING'),
+            updatedAt: Value(now),
+          ),
+        );
+        await _loader?.refreshNow();
+      } else {
+        _missionNotHomeCount++;
+      }
+      await _advanceMissionStop(
+        feedback: status == 'VISITED'
+            ? 'บันทึกเยี่ยมแล้ว: ${stop.label}'
+            : 'บันทึกไม่พบตัว: ${stop.label}',
+      );
+    } else {
+      _missionWaypointsDoneCount++;
+      await _advanceMissionStop(feedback: 'แวะเสร็จแล้ว: ${stop.label}');
     }
-    await _advanceMissionStop(
-      feedback: status == 'VISITED'
-          ? 'บันทึกเยี่ยมแล้ว: บ้านเลขที่ ${pin.houseNo}'
-          : 'บันทึกไม่พบตัว: บ้านเลขที่ ${pin.houseNo}',
-    );
   }
 
   Future<void> _handleMissionPhoto() async {
     if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
-    final pin = _missionQueue[_missionIndex];
+    final stop = _missionQueue[_missionIndex];
+    if (!stop.isHousePin) return;
     final res = await _photoService.takePhoto();
     if (res == null || !mounted) return;
 
     if (AppPreferences.photoWatermarkEnabled) {
       final lines = CameraPhotoService.formatWatermarkLines(
-        houseNo: pin.houseNo,
-        moo: pin.moo,
-        subdistrict: pin.subdistrict,
-        lat: res.lat ?? pin.lat,
-        lng: res.lng ?? pin.lng,
+        houseNo: stop.houseNo,
+        moo: stop.moo,
+        subdistrict: stop.subdistrict,
+        lat: res.lat ?? stop.lat,
+        lng: res.lng ?? stop.lng,
       );
       await _photoService.stampWatermark(res.savedPath, lines);
     }
@@ -985,7 +1030,7 @@ class _MapScreenState extends State<MapScreen> {
     await widget.db.insertVisitLog(
       VisitLogsCompanion.insert(
         id: const Uuid().v4(),
-        pinId: pin.id,
+        pinId: stop.pinId!,
         visitStatus: const Value('VISITED'),
         note: const Value('ถ่ายภาพประกอบการเยี่ยม'),
         photoPath: Value(res.savedPath),
@@ -993,7 +1038,7 @@ class _MapScreenState extends State<MapScreen> {
         visitedAt: now,
       ),
     );
-    await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(pin.id))).write(
+    await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(stop.pinId!))).write(
       HousePinsCompanion(
         photoPath: Value(res.savedPath),
         photoDriveId: const Value(null),
@@ -1003,33 +1048,126 @@ class _MapScreenState extends State<MapScreen> {
     );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('บันทึกรูปลายน้ำ (วัน-พิกัด-บ้านเลขที่) สำหรับ ${pin.houseNo} แล้ว')),
+        SnackBar(content: Text('บันทึกรูปลายน้ำ (วัน-พิกัด-บ้านเลขที่) สำหรับ ${stop.label} แล้ว')),
       );
     }
+  }
+
+  Future<void> _openMissionQueueManager() async {
+    final pos = _lastGpsPosition ?? await _getCurrentPosition();
+    if (!mounted) return;
+    final refLat = pos?.latitude ?? _controller?.cameraPosition?.target.latitude ?? 15.8167;
+    final refLng = pos?.longitude ?? _controller?.cameraPosition?.target.longitude ?? 102.5989;
+    final updated = await MissionQueueSheet.show(
+      context,
+      db: widget.db,
+      stops: _missionQueue,
+      currentIndex: _missionIndex,
+      originLat: refLat,
+      originLng: refLng,
+    );
+    if (!mounted || updated == null) return;
+    setState(() {
+      _missionQueue = updated.stops;
+      _missionIndex = updated.currentIndex;
+      if (_missionQueue.isNotEmpty) {
+        _activeMultiStops = _missionQueue
+            .sublist(_missionIndex)
+            .map((s) => (s.lat, s.lng))
+            .toList();
+      } else {
+        _activeMultiStops = null;
+      }
+    });
+    unawaited(_persistMissionQueue());
+    if (_missionQueue.isNotEmpty && _missionIndex < _missionQueue.length) {
+      final cur = _missionQueue[_missionIndex];
+      await _navigateDirectlyTo(toLat: cur.lat, toLng: cur.lng, label: cur.label);
+    }
+  }
+
+  Future<void> _showMissionCompleteDialog({
+    required int visited,
+    required int notHome,
+    required int waypoints,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.emoji_events, color: Colors.teal, size: 36),
+        title: const Text('เสร็จสิ้นภารกิจวันนี้!'),
+        content: Text(
+          'สรุปผลการปฏิบัติงาน:\n'
+          '• เยี่ยมแล้ว: $visited หลัง\n'
+          '• ไม่พบตัว: $notHome หลัง'
+          '${waypoints > 0 ? '\n• จุดแวะพัก: $waypoints จุด' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('ปิด'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final allPins = await widget.db.getAllActivePins();
+              if (allPins.isNotEmpty) {
+                await const PdfReportService().generateAndShare(
+                  pins: allPins,
+                  title: 'รายงานผลการลงพื้นที่ — MyMap',
+                );
+              }
+            },
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+            label: const Text('รายงาน PDF'),
+          ),
+          if (widget.onSyncTap != null)
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                widget.onSyncTap?.call();
+              },
+              icon: const Icon(Icons.sync, size: 17),
+              label: const Text('ซิงก์ข้อมูล'),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _advanceMissionStop({String? feedback}) async {
     if (_missionIndex + 1 < _missionQueue.length) {
       setState(() => _missionIndex++);
+      unawaited(_persistMissionQueue());
       final next = _missionQueue[_missionIndex];
       if (feedback != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$feedback → ไปหลังถัดไป: ${next.houseNo}')),
+          SnackBar(content: Text('$feedback → จุดถัดไป: ${next.label}')),
         );
       }
       await _navigateDirectlyTo(
         toLat: next.lat,
         toLng: next.lng,
-        label: 'บ้านเลขที่ ${next.houseNo}',
+        label: next.label,
       );
     } else {
+      final visited = _missionVisitedCount;
+      final notHome = _missionNotHomeCount;
+      final waypoints = _missionWaypointsDoneCount;
       setState(() {
         _missionQueue = const [];
         _missionIndex = 0;
+        _missionVisitedCount = 0;
+        _missionNotHomeCount = 0;
+        _missionWaypointsDoneCount = 0;
+        _activeMultiStops = null;
       });
+      unawaited(MissionQueueService.clear(widget.db));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${feedback ?? 'เสร็จสิ้น'} — ครบทุกหลังในภารกิจวันนี้แล้ว!')),
+        await _showMissionCompleteDialog(
+          visited: visited,
+          notHome: notHome,
+          waypoints: waypoints,
         );
       }
     }
@@ -2906,16 +3044,11 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildDailyMissionCard(HousePin pin) {
-    final addr = [
-      'บ้านเลขที่ ${pin.houseNo}',
-      if (pin.moo.isNotEmpty) 'ม.${pin.moo}',
-      if (pin.subdistrict.isNotEmpty) 'ต.${pin.subdistrict}',
-    ].join(' ');
+  Widget _buildDailyMissionCard(MissionStop stop) {
     return Material(
       elevation: 4,
       borderRadius: BorderRadius.circular(14),
-      color: Colors.teal.shade50,
+      color: stop.isHousePin ? Colors.teal.shade50 : Colors.orange.shade50,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         child: Column(
@@ -2924,19 +3057,32 @@ class _MapScreenState extends State<MapScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.assignment_turned_in_outlined, size: 18, color: Colors.teal.shade800),
+                Icon(
+                  stop.isHousePin ? Icons.assignment_turned_in_outlined : Icons.local_gas_station,
+                  size: 18,
+                  color: stop.isHousePin ? Colors.teal.shade800 : Colors.deepOrange.shade800,
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'ภารกิจ (${_missionIndex + 1}/${_missionQueue.length}): $addr',
+                    'ภารกิจ (${_missionIndex + 1}/${_missionQueue.length}): ${stop.label}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 13,
-                      color: Colors.teal.shade900,
+                      color: stop.isHousePin ? Colors.teal.shade900 : Colors.deepOrange.shade900,
                     ),
                   ),
+                ),
+                TextButton(
+                  onPressed: _openMissionQueueManager,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: Size.zero,
+                  ),
+                  child: const Text('จัดการคิว', style: TextStyle(fontSize: 12)),
                 ),
                 IconButton(
                   tooltip: 'ปิดโหมดภารกิจ',
@@ -2944,10 +3090,13 @@ class _MapScreenState extends State<MapScreen> {
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   icon: Icon(Icons.close, size: 18, color: Colors.teal.shade900),
-                  onPressed: () => setState(() {
-                    _missionQueue = const [];
-                    _missionIndex = 0;
-                  }),
+                  onPressed: () {
+                    setState(() {
+                      _missionQueue = const [];
+                      _missionIndex = 0;
+                    });
+                    unawaited(MissionQueueService.clear(widget.db));
+                  },
                 ),
               ],
             ),
@@ -2956,31 +3105,54 @@ class _MapScreenState extends State<MapScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  FilledButton.icon(
-                    onPressed: () => _handleMissionCheckIn('VISITED'),
-                    icon: const Icon(Icons.check, size: 15),
-                    label: const Text('เยี่ยมแล้ว', style: TextStyle(fontSize: 12)),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.green.shade700,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  if (stop.isHousePin) ...[
+                    FilledButton.icon(
+                      onPressed: () => _handleMissionCheckIn('VISITED'),
+                      icon: const Icon(Icons.check, size: 15),
+                      label: const Text('เยี่ยมแล้ว', style: TextStyle(fontSize: 12)),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.green.shade700,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      onPressed: () => _handleMissionCheckIn('NOT_HOME'),
+                      icon: const Icon(Icons.person_off_outlined, size: 15),
+                      label: const Text('ไม่พบตัว', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      onPressed: _handleMissionPhoto,
+                      icon: const Icon(Icons.camera_alt_outlined, size: 15),
+                      label: const Text('ถ่ายรูป', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                    ),
+                  ] else ...[
+                    FilledButton.icon(
+                      onPressed: () => _handleMissionCheckIn('DONE'),
+                      icon: const Icon(Icons.check_circle_outline, size: 15),
+                      label: const Text('แวะเสร็จแล้ว → ไปต่อ', style: TextStyle(fontSize: 12)),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.deepOrange.shade700,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      ),
+                    ),
+                  ],
                   const SizedBox(width: 6),
                   OutlinedButton.icon(
-                    onPressed: () => _handleMissionCheckIn('NOT_HOME'),
-                    icon: const Icon(Icons.person_off_outlined, size: 15),
-                    label: const Text('ไม่พบตัว', style: TextStyle(fontSize: 12)),
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  OutlinedButton.icon(
-                    onPressed: _handleMissionPhoto,
-                    icon: const Icon(Icons.camera_alt_outlined, size: 15),
-                    label: const Text('ถ่ายรูป', style: TextStyle(fontSize: 12)),
+                    onPressed: _openMissionQueueManager,
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 15),
+                    label: const Text('+ แวะ', style: TextStyle(fontSize: 12)),
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -2989,9 +3161,9 @@ class _MapScreenState extends State<MapScreen> {
                   const SizedBox(width: 6),
                   OutlinedButton.icon(
                     onPressed: () => _navigateDirectlyTo(
-                      toLat: pin.lat,
-                      toLng: pin.lng,
-                      label: addr,
+                      toLat: stop.lat,
+                      toLng: stop.lng,
+                      label: stop.label,
                     ),
                     icon: const Icon(Icons.navigation_outlined, size: 15),
                     label: const Text('นำทาง', style: TextStyle(fontSize: 12)),
