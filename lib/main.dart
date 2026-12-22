@@ -56,31 +56,41 @@ class _PinMapAppState extends State<PinMapApp> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'MyMap',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorSchemeSeed: Colors.teal,
-        useMaterial3: true,
-        visualDensity: VisualDensity.standard,
-        cardTheme: CardThemeData(
-          elevation: 1.5,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ),
-        bottomSheetTheme: const BottomSheetThemeData(
-          showDragHandle: true,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-        ),
-        snackBarTheme: SnackBarThemeData(
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  ThemeData _buildAppTheme(Brightness brightness) {
+    return ThemeData(
+      colorSchemeSeed: Colors.teal,
+      brightness: brightness,
+      useMaterial3: true,
+      visualDensity: VisualDensity.standard,
+      cardTheme: CardThemeData(
+        elevation: brightness == Brightness.dark ? 2.5 : 1.5,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        showDragHandle: true,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
       ),
-      home: HomeShell(db: widget.db),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppPreferences.themeModeNotifier,
+      builder: (context, themeMode, _) => MaterialApp(
+        title: 'MyMap',
+        debugShowCheckedModeBanner: false,
+        themeMode: themeMode,
+        theme: _buildAppTheme(Brightness.light),
+        darkTheme: _buildAppTheme(Brightness.dark),
+        home: HomeShell(db: widget.db),
+      ),
     );
   }
 }
@@ -813,6 +823,13 @@ class _HomeShellState extends State<HomeShell> {
             onExportGeoJson: () => _openExportSheet(PinExportFormat.geojson),
             onOpenMapPacks: _openMapPacksScreen,
             onOpenSyncSettings: _openSyncSettings,
+            onFilterStatusTap: (statusFilter) {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _listStatusFilter = statusFilter;
+                _tabIndex = 1;
+              });
+            },
           ),
       },
       bottomNavigationBar: Column(
@@ -1028,6 +1045,45 @@ class _HomeShellState extends State<HomeShell> {
     return filtered;
   }
 
+  IconData _listIconForPlaceType(String type) {
+    return switch (type) {
+      'justice' => Icons.gavel_outlined,
+      'government' => Icons.account_balance_outlined,
+      'temple' => Icons.temple_buddhist_outlined,
+      'school' => Icons.school_outlined,
+      'fuel' => Icons.local_gas_station_outlined,
+      'hospital' => Icons.local_hospital_outlined,
+      'market' => Icons.storefront_outlined,
+      'restaurant' => Icons.restaurant_outlined,
+      'cafe' => Icons.local_cafe_outlined,
+      'lodging' => Icons.hotel_outlined,
+      'auto' => Icons.car_repair_outlined,
+      'tourism' => Icons.park_outlined,
+      'village' || 'moo_village' || 'hamlet' || 'town' || 'city' => Icons.holiday_village_outlined,
+      _ => Icons.place_outlined,
+    };
+  }
+
+  String _listLabelForPlaceType(String type) {
+    return switch (type) {
+      'justice' => 'ศาล / ยุติธรรม',
+      'government' => 'ราชการ / สาธารณูปโภค',
+      'temple' => 'วัด / ศาสนสถาน',
+      'school' => 'โรงเรียน / สถานศึกษา',
+      'fuel' => 'ปั๊มน้ำมัน',
+      'hospital' => 'โรงพยาบาล / คลินิก',
+      'market' => '7-11 / ห้าง / ตลาด',
+      'restaurant' => 'ร้านอาหาร',
+      'cafe' => 'คาเฟ่ / กาแฟ',
+      'lodging' => 'โรงแรม / ที่พัก',
+      'auto' => 'อู่ซ่อมรถ / EV',
+      'tourism' => 'ท่องเที่ยว / สวน',
+      'village' || 'moo_village' || 'hamlet' => 'หมู่บ้าน',
+      'town' || 'city' => 'ชุมชน / เขตเทศบาล',
+      _ => type,
+    };
+  }
+
   Widget _buildCombinedSearchList(List<HousePin> pins, List<PlaceLandmark> landmarks) {
     if (pins.isEmpty && landmarks.isEmpty) {
       return const Center(child: Text('ไม่พบหมุดบ้านหรือสถานที่ที่ตรงกัน'));
@@ -1039,7 +1095,7 @@ class _HomeShellState extends State<HomeShell> {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
             child: Text(
-              'สถานที่สำคัญ / หมู่บ้าน (ออฟไลน์)',
+              'สถานที่สำคัญ / หมู่บ้าน (${landmarks.length})',
               style: Theme.of(context).textTheme.labelLarge,
             ),
           ),
@@ -1047,9 +1103,14 @@ class _HomeShellState extends State<HomeShell> {
             (lm) => Card(
               margin: const EdgeInsets.only(bottom: 6),
               child: ListTile(
-                leading: const Icon(Icons.location_city_outlined),
+                leading: Icon(
+                  _listIconForPlaceType(lm.placeType),
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 title: Text(lm.name),
-                subtitle: Text('${lm.placeType}${lm.nameEn.isNotEmpty ? ' · ${lm.nameEn}' : ''}'),
+                subtitle: Text(
+                  '${_listLabelForPlaceType(lm.placeType)}${lm.nameEn.isNotEmpty ? ' · ${lm.nameEn}' : ''}',
+                ),
                 trailing: IconButton(
                   tooltip: 'เลือกวิธีนำทาง',
                   icon: const Icon(Icons.navigation_outlined, size: 20),
@@ -1071,7 +1132,7 @@ class _HomeShellState extends State<HomeShell> {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
             child: Text(
-              'หมุดบ้านเลขที่ในเครื่อง',
+              'หมุดบ้านเลขที่ในเครื่อง (${pins.length})',
               style: Theme.of(context).textTheme.labelLarge,
             ),
           ),
@@ -1087,19 +1148,59 @@ class _HomeShellState extends State<HomeShell> {
         child: Text('ยังไม่มีหมุดในเงื่อนไขนี้ — กดปักหมุดได้ที่หน้าแผนที่'),
       );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.all(8),
-      itemCount: pins.length,
-      itemBuilder: (context, index) => _buildPinCard(pins[index]),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+          child: Row(
+            children: [
+              Text(
+                'แสดง ${pins.length} รายการ${pins.length >= 100 ? ' (ค้นหาเพื่อดูเพิ่ม)' : ''}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            itemCount: pins.length,
+            itemBuilder: (context, index) => _buildPinCard(pins[index]),
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildPinCard(HousePin pin) {
     final isVisited = pin.visitStatus == 'VISITED';
+    final (syncLabel, syncColor) = switch (pin.syncStatus) {
+      'SYNCED' => ('ซิงก์แล้ว', Colors.green.shade700),
+      'CONFLICT' => ('ขัดแย้ง', Colors.red.shade700),
+      _ => ('รอซิงก์', Colors.orange.shade800),
+    };
+    final parsedRoadSoi = parseRoadAndSoi(pin.roadOrSoi);
+    final roadSoiParts = <String>[
+      if (parsedRoadSoi.soi.isNotEmpty) 'ซ.${parsedRoadSoi.soi}',
+      if (parsedRoadSoi.road.isNotEmpty) 'ถ.${parsedRoadSoi.road}',
+    ];
+    final addrParts = <String>[
+      if (roadSoiParts.isNotEmpty) roadSoiParts.join(' '),
+      if (pin.subdistrict.trim().isNotEmpty) 'ต.${pin.subdistrict.trim()}',
+      if (pin.district.trim().isNotEmpty) 'อ.${pin.district.trim()}',
+      if (pin.zoneCode != null && pin.zoneCode!.isNotEmpty) pin.zoneCode!,
+    ];
+    final recipientText = [
+      if (pin.recipientName.trim().isNotEmpty) pin.recipientName.trim(),
+      if (pin.recipientRole.trim().isNotEmpty) '(${pin.recipientRole.trim()})',
+    ].join(' ');
+
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         onTap: () async {
           final edited = await PinEditorSheet.show(
             context,
@@ -1111,12 +1212,15 @@ class _HomeShellState extends State<HomeShell> {
           }
         },
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
           child: Row(
             children: [
               IconButton(
                 tooltip: isVisited ? 'เปลี่ยนเป็นรอเยี่ยม' : 'ทำเครื่องหมายเยี่ยมแล้ว',
-                onPressed: () => _markVisited(pin),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  _markVisited(pin);
+                },
                 icon: Icon(
                   isVisited ? Icons.check_circle : Icons.radio_button_unchecked,
                   color: isVisited ? Colors.green.shade700 : Colors.grey.shade600,
@@ -1126,17 +1230,72 @@ class _HomeShellState extends State<HomeShell> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''}',
-                      style: Theme.of(context).textTheme.titleSmall,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''}',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: syncColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            syncLabel,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: syncColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      'ต.${pin.subdistrict} อ.${pin.district}'
-                      '${pin.zoneCode != null ? ' · ${pin.zoneCode}' : ''}'
-                      ' · ${pin.syncStatus == 'SYNCED' ? 'ซิงก์แล้ว' : pin.syncStatus}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (_userGps != null)
+                    if (recipientText.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.person_outline,
+                            size: 13.5,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              recipientText,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (addrParts.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        addrParts.join(' · '),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    if (_userGps != null) ...[
+                      const SizedBox(height: 2),
                       Text(
                         _routeService.estimateOffline(
                           fromLat: _userGps!.latitude,
@@ -1146,8 +1305,10 @@ class _HomeShellState extends State<HomeShell> {
                         ).badgeText,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w500,
                             ),
                       ),
+                    ],
                   ],
                 ),
               ),

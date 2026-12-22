@@ -2736,49 +2736,67 @@ class _MapScreenState extends State<MapScreen> {
                 final nav = _navController!;
                 return Card(
                   elevation: 5,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                nav.arrived
-                                    ? 'ถึง $_activeRouteLabel แล้ว'
-                                    : '${nav.formattedRemainingDuration} (${nav.formattedRemainingDistance})',
-                                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                                      color: const Color(0xFF1B5E20),
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LinearProgressIndicator(
+                        value: nav.progressFraction,
+                        minHeight: 4,
+                        color: const Color(0xFF2E7D32),
+                        backgroundColor: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    nav.arrived
+                                        ? 'ถึง $_activeRouteLabel แล้ว'
+                                        : '${nav.formattedRemainingDuration} (${nav.formattedRemainingDistance}) · ${(nav.progressFraction * 100).round()}%',
+                                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                          color: Theme.of(ctx).brightness == Brightness.dark
+                                              ? Colors.green.shade300
+                                              : const Color(0xFF1B5E20),
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                  ),
+                                  Text(
+                                    _activeRouteLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(ctx).textTheme.bodySmall,
+                                  ),
+                                ],
                               ),
-                              Text(
-                                _activeRouteLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(ctx).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
+                            ),
+                            IconButton.filledTonal(
+                              tooltip: 'ล็อกกล้องตามรถ',
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _followNavCamera = true);
+                                _goToMyLocation();
+                              },
+                              icon: const Icon(Icons.my_location, size: 18),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+                              onPressed: () {
+                                HapticFeedback.lightImpact();
+                                _stopInAppNavigation();
+                              },
+                              child: const Text('จบ'),
+                            ),
+                          ],
                         ),
-                        IconButton.filledTonal(
-                          tooltip: 'ล็อกกล้องตามรถ',
-                          onPressed: () {
-                            setState(() => _followNavCamera = true);
-                            _goToMyLocation();
-                          },
-                          icon: const Icon(Icons.my_location, size: 18),
-                        ),
-                        const SizedBox(width: 6),
-                        FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-                          onPressed: _stopInAppNavigation,
-                          child: const Text('จบ'),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -2990,21 +3008,75 @@ class _MapScreenState extends State<MapScreen> {
                         children: [
                           Text(
                             _isCapped ? '$_visiblePinCount+ หมุด' : '$_visiblePinCount หมุด',
-                            style: Theme.of(context).textTheme.labelMedium,
+                            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _dot(const Color(0xFF0277BD)),
-                              const Text(' รอเยี่ยม', style: TextStyle(fontSize: 11)),
-                            ],
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () async {
+                              HapticFeedback.selectionClick();
+                              final next = _selectedVisitStatus == 'PENDING_VISIT' ? null : 'PENDING_VISIT';
+                              setState(() => _selectedVisitStatus = next);
+                              await _loader?.setVisitStatusFilter(next);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                              decoration: _selectedVisitStatus == 'PENDING_VISIT'
+                                  ? BoxDecoration(
+                                      color: const Color(0xFF0277BD).withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(8),
+                                    )
+                                  : null,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _dot(const Color(0xFF0277BD)),
+                                  Text(
+                                    ' รอเยี่ยม',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: _selectedVisitStatus == 'PENDING_VISIT'
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _dot(const Color(0xFF2E7D32)),
-                              const Text(' เยี่ยมแล้ว', style: TextStyle(fontSize: 11)),
-                            ],
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () async {
+                              HapticFeedback.selectionClick();
+                              final next = _selectedVisitStatus == 'VISITED' ? null : 'VISITED';
+                              setState(() => _selectedVisitStatus = next);
+                              await _loader?.setVisitStatusFilter(next);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                              decoration: _selectedVisitStatus == 'VISITED'
+                                  ? BoxDecoration(
+                                      color: const Color(0xFF2E7D32).withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(8),
+                                    )
+                                  : null,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _dot(const Color(0xFF2E7D32)),
+                                  Text(
+                                    ' เยี่ยมแล้ว',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: _selectedVisitStatus == 'VISITED'
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -3024,11 +3096,17 @@ class _MapScreenState extends State<MapScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     GestureDetector(
-                      onLongPress: _showVoiceCommandsHelpSheet,
+                      onLongPress: () {
+                        HapticFeedback.mediumImpact();
+                        _showVoiceCommandsHelpSheet();
+                      },
                       child: FloatingActionButton.small(
                         heroTag: 'voice_command_fab',
                         tooltip: 'สั่งงาน / นำทางด้วยเสียง (กดค้างเพื่อดูคำสั่งทั้งหมด)',
-                        onPressed: _handleInNavVoiceCommand,
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          _handleInNavVoiceCommand();
+                        },
                         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
                         foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
                         child: const Icon(Icons.mic),
@@ -3042,7 +3120,12 @@ class _MapScreenState extends State<MapScreen> {
                       shape: const CircleBorder(
                         side: BorderSide(color: Colors.white, width: 2.2),
                       ),
-                      onPressed: _locatingGps ? null : _goToMyLocation,
+                      onPressed: _locatingGps
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              _goToMyLocation();
+                            },
                       backgroundColor: const Color(0xFF1565C0),
                       foregroundColor: Colors.white,
                       child: _locatingGps
@@ -3059,7 +3142,10 @@ class _MapScreenState extends State<MapScreen> {
                     const SizedBox(height: 10),
                     FloatingActionButton.extended(
                       heroTag: 'add_pin_crosshair_fab',
-                      onPressed: _enterCrosshairMode,
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        _enterCrosshairMode();
+                      },
                       icon: const Icon(Icons.add_location_alt),
                       label: const Text('ปักหมุด'),
                     ),
@@ -3209,7 +3295,10 @@ class _MapScreenState extends State<MapScreen> {
                 children: [
                   if (stop.isHousePin) ...[
                     FilledButton.icon(
-                      onPressed: () => _handleMissionCheckIn('VISITED'),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        _handleMissionCheckIn('VISITED');
+                      },
                       icon: const Icon(Icons.check, size: 15),
                       label: const Text('เยี่ยมแล้ว', style: TextStyle(fontSize: 12)),
                       style: FilledButton.styleFrom(
@@ -3220,7 +3309,10 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                     const SizedBox(width: 6),
                     OutlinedButton.icon(
-                      onPressed: () => _handleMissionCheckIn('NOT_HOME'),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _handleMissionCheckIn('NOT_HOME');
+                      },
                       icon: const Icon(Icons.person_off_outlined, size: 15),
                       label: const Text('ไม่พบตัว', style: TextStyle(fontSize: 12)),
                       style: OutlinedButton.styleFrom(

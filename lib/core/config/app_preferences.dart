@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 import '../db/app_database.dart';
 
 /// Lightweight runtime user preferences persisted inside SQLite `SyncMeta`.
@@ -9,6 +11,10 @@ class AppPreferences {
   static const String metaDefaultAssignee = 'pref_default_assignee';
   static const String metaPhotoWatermark = 'pref_photo_watermark';
   static const String metaPoiCategories = 'pref_poi_categories_v1';
+  static const String metaThemeMode = 'pref_theme_mode';
+
+  /// Reactive app theme mode (`system`, `light`, or `dark`).
+  static final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier(ThemeMode.system);
 
   static const Set<String> defaultPoiCategories = {
     'government',
@@ -66,6 +72,12 @@ class AppPreferences {
           ? <String>{}
           : cats.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
     }
+    final tm = (await db.getSyncMeta(metaThemeMode))?.trim();
+    themeModeNotifier.value = switch (tm) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
   }
 
   static Future<void> setProximityAlertMeters(AppDatabase db, double meters) async {
@@ -91,5 +103,15 @@ class AppPreferences {
   static Future<void> setEnabledPoiCategories(AppDatabase db, Set<String> categories) async {
     enabledPoiCategories = Set<String>.from(categories);
     await db.setSyncMeta(metaPoiCategories, enabledPoiCategories.join(','));
+  }
+
+  static Future<void> setThemeMode(AppDatabase db, ThemeMode mode) async {
+    themeModeNotifier.value = mode;
+    final raw = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await db.setSyncMeta(metaThemeMode, raw);
   }
 }

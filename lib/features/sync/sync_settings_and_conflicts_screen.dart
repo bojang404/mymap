@@ -451,6 +451,34 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                       children: [
                         Text('การนำทางและงานภาคสนาม', style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 10),
+                        Text('ธีมแอป (โหมดกลางวัน / กลางคืน)', style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        ValueListenableBuilder<ThemeMode>(
+                          valueListenable: AppPreferences.themeModeNotifier,
+                          builder: (context, mode, _) => SegmentedButton<ThemeMode>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(
+                                value: ThemeMode.system,
+                                icon: Icon(Icons.brightness_auto_outlined, size: 17),
+                                label: Text('ตามระบบ'),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.light,
+                                icon: Icon(Icons.light_mode_outlined, size: 17),
+                                label: Text('สว่าง'),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.dark,
+                                icon: Icon(Icons.dark_mode_outlined, size: 17),
+                                label: Text('มืด'),
+                              ),
+                            ],
+                            selected: {mode},
+                            onSelectionChanged: (sel) => AppPreferences.setThemeMode(widget.db, sel.first),
+                          ),
+                        ),
+                        const Divider(height: 20),
                         TextField(
                           controller: _assigneeCtrl,
                           decoration: InputDecoration(

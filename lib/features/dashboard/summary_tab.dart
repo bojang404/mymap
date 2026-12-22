@@ -22,6 +22,7 @@ class SummaryTab extends StatelessWidget {
     required this.onExportGeoJson,
     required this.onOpenMapPacks,
     required this.onOpenSyncSettings,
+    this.onFilterStatusTap,
   });
 
   final AppDatabase db;
@@ -33,6 +34,7 @@ class SummaryTab extends StatelessWidget {
   final VoidCallback onExportGeoJson;
   final VoidCallback onOpenMapPacks;
   final VoidCallback onOpenSyncSettings;
+  final ValueChanged<String?>? onFilterStatusTap;
 
   @override
   Widget build(BuildContext context) {
@@ -105,15 +107,39 @@ class SummaryTab extends StatelessWidget {
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(child: _statCard(context, 'รอเยี่ยม', pendingVisit, Colors.blue.shade700)),
+                Expanded(
+                  child: _statCard(
+                    context,
+                    'รอเยี่ยม',
+                    pendingVisit,
+                    Colors.blue.shade700,
+                    onTap: onFilterStatusTap == null ? null : () => onFilterStatusTap!('PENDING_VISIT'),
+                  ),
+                ),
                 const SizedBox(width: 8),
-                Expanded(child: _statCard(context, 'เยี่ยมแล้ว', visited, Colors.green.shade700)),
+                Expanded(
+                  child: _statCard(
+                    context,
+                    'เยี่ยมแล้ว',
+                    visited,
+                    Colors.green.shade700,
+                    onTap: onFilterStatusTap == null ? null : () => onFilterStatusTap!('VISITED'),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: _statCard(context, 'รอซิงก์', pendingSync, Colors.orange.shade800)),
+                Expanded(
+                  child: _statCard(
+                    context,
+                    'รอซิงก์',
+                    pendingSync,
+                    Colors.orange.shade800,
+                    onTap: onFilterStatusTap == null ? null : () => onFilterStatusTap!('PENDING_SYNC'),
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: _statCard(
@@ -121,6 +147,7 @@ class SummaryTab extends StatelessWidget {
                     'ขัดแย้ง',
                     conflicts,
                     conflicts > 0 ? Colors.red.shade700 : Colors.grey.shade600,
+                    onTap: onOpenSyncSettings,
                   ),
                 ),
               ],
@@ -187,45 +214,66 @@ class SummaryTab extends StatelessWidget {
               }),
               const SizedBox(height: 12),
             ],
-            Text('เครื่องมือภาคสนาม', style: Theme.of(context).textTheme.titleSmall),
+            Text('เครื่องมือด่วนภาคสนาม', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _quickActionTile(
+                    context,
+                    icon: Icons.picture_as_pdf_outlined,
+                    color: Colors.redAccent,
+                    title: 'รายงาน PDF',
+                    subtitle: 'ตาราง + รูปถ่ายลายน้ำ',
+                    onTap: () => _exportPdfReport(context, pins),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _quickActionTile(
+                    context,
+                    icon: Icons.qr_code_2,
+                    color: Colors.teal,
+                    title: 'แชร์ / รับ QR',
+                    subtitle: 'ส่งหมุดไม่ง้อเน็ต',
+                    onTap: () => _openQrMenu(context, pins),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: _quickActionTile(
+                    context,
+                    icon: Icons.sync,
+                    color: pendingSync > 0 ? Colors.orange.shade800 : Colors.blue.shade700,
+                    title: syncing ? 'กำลังซิงก์...' : 'ซิงก์ Sheets',
+                    subtitle: pendingSync > 0 ? 'รอส่ง $pendingSync รายการ' : 'ข้อมูลล่าสุดแล้ว',
+                    loading: syncing,
+                    onTap: syncing ? null : onSyncNow,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _quickActionTile(
+                    context,
+                    icon: Icons.route_outlined,
+                    color: Colors.indigo,
+                    title: 'ประวัติเส้นทาง',
+                    subtitle: 'Trip Log / GPX',
+                    onTap: () => TripHistorySheet.show(context, db: db),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('นำเข้า / ส่งออก และระบบ', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
             Card(
               child: Column(
                 children: [
-                  ListTile(
-                    leading: const Icon(Icons.picture_as_pdf_outlined, color: Colors.redAccent),
-                    title: const Text('สร้างรายงาน PDF ลงพื้นที่ (1 ปุ่ม)'),
-                    subtitle: const Text('สรุปตารางบ้านเลขที่ + รูปถ่ายลายน้ำ ส่งเข้า LINE/พิมพ์ได้ทันที'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _exportPdfReport(context, pins),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.qr_code_2, color: Colors.teal),
-                    title: const Text('แชร์ / รับพิกัดออฟไลน์ (QR Code)'),
-                    subtitle: const Text('ส่งต่อหมุดให้เพื่อนร่วมทีมไม่ต้องใช้เน็ต (สูงสุด 10 หลัง/QR)'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _openQrMenu(context, pins),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.route_outlined, color: Colors.indigo),
-                    title: const Text('ประวัติเส้นทางวิ่ง (Trip Log / GPX)'),
-                    subtitle: const Text('ดูระยะทางรวมแต่ละวันและส่งออกไฟล์ GPX'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => TripHistorySheet.show(context, db: db),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: syncing
-                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.sync),
-                    title: const Text('ซิงก์ข้อมูลกับ Google Sheets'),
-                    subtitle: Text(pendingSync > 0 ? 'มี $pendingSync รายการรอส่งขึ้นเซิร์ฟเวอร์' : 'ข้อมูลล่าสุดแล้ว'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: syncing ? null : onSyncNow,
-                  ),
-                  const Divider(height: 1),
                   ListTile(
                     leading: const Icon(Icons.file_upload_outlined),
                     title: const Text('นำเข้าไฟล์ KMZ / KML / CSV'),
@@ -546,22 +594,111 @@ class SummaryTab extends StatelessWidget {
     );
   }
 
-  Widget _statCard(BuildContext context, String label, int count, Color color) {
+  Widget _quickActionTile(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    VoidCallback? onTap,
+    bool loading = false,
+  }) {
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-        child: Column(
-          children: [
-            Text(
-              '$count',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.bold,
-                  ),
-            ),
-            const SizedBox(height: 2),
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ],
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Center(
+                  child: loading
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                        )
+                      : Icon(icon, color: color, size: 20),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            fontSize: 11.5,
+                          ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _statCard(
+    BuildContext context,
+    String label,
+    int count,
+    Color color, {
+    VoidCallback? onTap,
+  }) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          child: Column(
+            children: [
+              Text(
+                '$count',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.bodySmall),
+                  if (onTap != null) ...[
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 14,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

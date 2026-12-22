@@ -64,6 +64,12 @@ class InAppNavController extends ChangeNotifier {
 
   bool get isRerouting => _rerouting;
   double get speedKmh => _speedKmh;
+  double get progressFraction {
+    if (_arrived) return 1.0;
+    final total = _route.distanceKm;
+    if (total <= 0.001) return 0.0;
+    return (1.0 - (_remainingDistanceKm / total)).clamp(0.0, 1.0);
+  }
 
   int get currentStepIndex => _currentStepIndex;
   RouteStep? get currentStep =>

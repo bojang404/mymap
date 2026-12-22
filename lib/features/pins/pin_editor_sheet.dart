@@ -567,73 +567,107 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     if (mounted) Navigator.of(context).pop(true);
   }
 
+  Widget _sectionLabel(BuildContext context, IconData icon, String title) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: scheme.primary),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Divider(height: 1, color: scheme.outlineVariant)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existingPin != null;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
-      child: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      isEdit ? 'แก้ไขหมุดบ้านเลขที่' : 'ปักหมุดบ้านใหม่',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: _dictateSmartPinForm,
-                    icon: const Icon(Icons.mic, size: 17),
-                    label: const Text('กรอกด้วยเสียง', style: TextStyle(fontSize: 12.5)),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (isEdit) ...[
-                    IconButton(
-                      tooltip: 'แชร์ QR ออฟไลน์',
-                      icon: const Icon(Icons.qr_code_2, color: Colors.teal),
-                      onPressed: () => QrShareSheet.showShare(
-                        context,
-                        db: widget.db,
-                        pins: [widget.existingPin!],
-                      ),
-                    ),
-                  ],
-                  if (isEdit)
-                    IconButton(
-                      tooltip: 'ลบหมุด',
-                      onPressed: _softDelete,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                ],
-              ),
-              if (_guessedHint != null) ...[
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.90,
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 6, 16, 12 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
                   child: Text(
-                    _guessedHint!,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    isEdit ? 'แก้ไขหมุดบ้านเลขที่' : 'ปักหมุดบ้านใหม่',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                   ),
                 ),
+                FilledButton.tonalIcon(
+                  onPressed: _dictateSmartPinForm,
+                  icon: const Icon(Icons.mic, size: 17),
+                  label: const Text('กรอกด้วยเสียง', style: TextStyle(fontSize: 12.5)),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                if (isEdit) ...[
+                  IconButton(
+                    tooltip: 'แชร์ QR ออฟไลน์',
+                    icon: const Icon(Icons.qr_code_2, color: Colors.teal),
+                    onPressed: () => QrShareSheet.showShare(
+                      context,
+                      db: widget.db,
+                      pins: [widget.existingPin!],
+                    ),
+                  ),
+                ],
+                if (isEdit)
+                  IconButton(
+                    tooltip: 'ลบหมุด',
+                    onPressed: _softDelete,
+                    icon: const Icon(Icons.delete_outline),
+                  ),
               ],
-              const SizedBox(height: 4),
+            ),
+            const SizedBox(height: 4),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_guessedHint != null) ...[
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _guessedHint!,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                      _sectionLabel(context, Icons.home_outlined, '1. ที่อยู่บ้านเลขที่'),
               Row(
                 children: [
                   Expanded(
@@ -730,7 +764,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                     )
                     .toList(),
               ),
-              const SizedBox(height: 8),
+              _sectionLabel(context, Icons.fact_check_outlined, '2. สถานะ โซน และหมายเหตุ'),
               Row(
                 children: [
                   Expanded(
@@ -804,7 +838,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                     )
                     .toList(growable: false),
               ),
-              const SizedBox(height: 8),
+              _sectionLabel(context, Icons.person_outline, '3. ข้อมูลผู้รับ / พิกัด / รูปถ่าย'),
               TextFormField(
                 controller: _recipientNameCtrl,
                 decoration: InputDecoration(
@@ -982,26 +1016,33 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                 const SizedBox(height: 12),
                 _buildVisitTimelineSection(widget.existingPin!),
               ],
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-                      child: const Text('ยกเลิก'),
-                    ),
+              const SizedBox(height: 8),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _saving ? null : _save,
-                      child: Text(_saving ? 'กำลังบันทึก...' : 'บันทึกหมุด'),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ],
-          ),
+            ),
+            const Divider(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+                    child: const Text('ยกเลิก'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: const Icon(Icons.check, size: 18),
+                    label: Text(_saving ? 'กำลังบันทึก...' : 'บันทึกหมุด'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1015,9 +1056,9 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
         return Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: Colors.grey.shade50,
+            color: Theme.of(context).colorScheme.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade300),
+            border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
