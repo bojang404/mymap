@@ -23,6 +23,7 @@ import '../../core/routing/trip_log_service.dart';
 import '../../core/search/smart_search_helper.dart';
 import '../../core/search/voice_search_service.dart';
 import '../navigation/in_app_nav_controller.dart';
+import '../pins/photo_viewer_dialog.dart';
 import '../pins/pin_editor_sheet.dart';
 import '../pins/qr_share_sheet.dart';
 import '../routing/mission_queue_sheet.dart';
@@ -89,7 +90,7 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final _mapsIo = GoogleMapsIoService();
   final _routeService = RouteService();
   final _voiceSearch = const VoiceSearchService();
@@ -118,6 +119,8 @@ class _MapScreenState extends State<MapScreen> {
   CameraPosition? _savedCamera;
   bool _myLocationEnabled = false;
   bool _locatingGps = false;
+  String? _gpsIssueKind; // 'service_off', 'permission_denied', 'reduced_accuracy'
+  bool _gpsIssueDismissed = false;
   bool _crosshairMode = false;
   LatLng? _crosshairTarget;
   String? _crosshairAddress;
@@ -138,10 +141,76 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tripLogService = TripLogService(widget.db);
     widget.focusRequest?.addListener(_onFocusRequested);
     _loadActiveStyle();
     unawaited(_restoreMissionQueue());
+    unawaited(_checkStartupGpsHealth(allowPermissionPrompt: true));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkStartupGpsHealth(allowPermissionPrompt: false));
+    }
+  }
+
+  Future<void> _checkStartupGpsHealth({required bool allowPermissionPrompt}) async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          setState(() {
+            _gpsIssueKind = 'service_off';
+            _gpsIssueDismissed = false;
+          });
+        }
+        return;
+      }
+
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied && allowPermissionPrompt) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm != LocationPermission.always && perm != LocationPermission.whileInUse) {
+        if (mounted) {
+          setState(() {
+            _gpsIssueKind = 'permission_denied';
+            _gpsIssueDismissed = false;
+          });
+        }
+        return;
+      }
+
+      LocationAccuracyStatus? accStatus;
+      try {
+        accStatus = await Geolocator.getLocationAccuracy();
+      } catch (_) {}
+
+      if (mounted) {
+        setState(() {
+          _myLocationEnabled = true;
+          _gpsIssueKind = accStatus == LocationAccuracyStatus.reduced ? 'reduced_accuracy' : null;
+        });
+      }
+
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null) {
+        _lastGpsPosition = last;
+      }
+      try {
+        final fresh = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 8),
+          ),
+        );
+        _lastGpsPosition = fresh;
+      } catch (_) {}
+    } catch (_) {
+      // Safe no-op in unit tests without Geolocator channel.
+    }
   }
 
   Future<void> _restoreMissionQueue() async {
@@ -195,6 +264,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.focusRequest?.removeListener(_onFocusRequested);
     _tripLogService.dispose();
     _navController?.dispose();
@@ -714,8 +784,18 @@ class _MapScreenState extends State<MapScreen> {
     final enabled = await Geolocator.isLocationServiceEnabled();
     if (!enabled) {
       if (mounted) {
+        setState(() {
+          _gpsIssueKind = 'service_off';
+          _gpsIssueDismissed = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('กรุณาเปิด GPS (Location) บนมือถือ')),
+          SnackBar(
+            content: const Text('กรุณาเปิด GPS (Location) บนมือถือ'),
+            action: SnackBarAction(
+              label: 'เปิด GPS',
+              onPressed: Geolocator.openLocationSettings,
+            ),
+          ),
         );
       }
       return null;
@@ -726,8 +806,18 @@ class _MapScreenState extends State<MapScreen> {
     }
     if (perm != LocationPermission.always && perm != LocationPermission.whileInUse) {
       if (mounted) {
+        setState(() {
+          _gpsIssueKind = 'permission_denied';
+          _gpsIssueDismissed = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ไม่ได้รับสิทธิ์เข้าถึงตำแหน่ง GPS')),
+          SnackBar(
+            content: const Text('ไม่ได้รับสิทธิ์เข้าถึงตำแหน่ง GPS'),
+            action: SnackBarAction(
+              label: 'ตั้งค่าสิทธิ์',
+              onPressed: Geolocator.openAppSettings,
+            ),
+          ),
         );
       }
       return null;
@@ -1438,6 +1528,14 @@ class _MapScreenState extends State<MapScreen> {
       case VoiceControlAction.goToMyLocation:
         unawaited(_voiceSearch.speakConfirmation('เลื่อนไปยังตำแหน่งปัจจุบันแล้ว'));
         await _goToMyLocation();
+        return;
+      case VoiceControlAction.goHomeBase:
+        unawaited(_voiceSearch.speakConfirmation('กำลังนำทางกลับ ${AppPreferences.homeBaseName}'));
+        await _navigateDirectlyTo(
+          toLat: AppPreferences.homeBaseLat,
+          toLng: AppPreferences.homeBaseLng,
+          label: AppPreferences.homeBaseName,
+        );
         return;
       case VoiceControlAction.none:
         // Allow navigating to saved house pins, villages/tambons, or nearest POIs by voice!
@@ -2164,14 +2262,44 @@ class _MapScreenState extends State<MapScreen> {
                   pin.photoPath!.isNotEmpty &&
                   File(pin.photoPath!).existsSync()) ...[
                 const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.file(
-                    File(pin.photoPath!),
-                    height: 130,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    cacheWidth: 640,
+                GestureDetector(
+                  onTap: () => PhotoViewerDialog.show(
+                    context,
+                    photoPath: pin.photoPath!,
+                    title: 'บ้านเลขที่ ${pin.houseNo}${pin.moo.isNotEmpty ? ' ม.${pin.moo}' : ''}',
+                  ),
+                  child: Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(pin.photoPath!),
+                          height: 130,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          cacheWidth: 640,
+                        ),
+                      ),
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.zoom_in, size: 14, color: Colors.white),
+                              SizedBox(width: 3),
+                              Text('แตะขยาย', style: TextStyle(color: Colors.white, fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -2719,6 +2847,76 @@ class _MapScreenState extends State<MapScreen> {
                     ],
                   ),
                 ),
+                if (_gpsIssueKind != null && !_gpsIssueDismissed && !_crosshairMode) ...[
+                  const SizedBox(height: 8),
+                  Material(
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(14),
+                    color: _gpsIssueKind == 'reduced_accuracy'
+                        ? Colors.orange.shade100
+                        : Colors.red.shade100,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _gpsIssueKind == 'reduced_accuracy'
+                                ? Icons.gps_not_fixed
+                                : Icons.location_off_outlined,
+                            size: 18,
+                            color: _gpsIssueKind == 'reduced_accuracy'
+                                ? Colors.orange.shade900
+                                : Colors.red.shade900,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              switch (_gpsIssueKind) {
+                                'service_off' => 'GPS ปิดอยู่ — เปิดเพื่อปักหมุดและนำทางแม่นยำ',
+                                'permission_denied' => 'ยังไม่ได้รับสิทธิ์ GPS — กรุณาอนุญาตตำแหน่ง',
+                                _ => 'GPS ตั้งเป็นตำแหน่งหยาบ — แนะนำเปิด "แม่นยำสูง (Precise)"',
+                              },
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: _gpsIssueKind == 'reduced_accuracy'
+                                    ? Colors.orange.shade900
+                                    : Colors.red.shade900,
+                              ),
+                            ),
+                          ),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            ),
+                            onPressed: () {
+                              if (_gpsIssueKind == 'service_off') {
+                                Geolocator.openLocationSettings();
+                              } else {
+                                Geolocator.openAppSettings();
+                              }
+                            },
+                            child: Text(
+                              _gpsIssueKind == 'service_off' ? 'เปิด GPS' : 'ตั้งค่า',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 16,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            onPressed: () => setState(() => _gpsIssueDismissed = true),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (_missionQueue.isNotEmpty && _missionIndex < _missionQueue.length && !_crosshairMode) ...[
                   const SizedBox(height: 8),
                   _buildDailyMissionCard(_missionQueue[_missionIndex]),
@@ -3481,6 +3679,7 @@ class _MapScreenState extends State<MapScreen> {
           'นำทางไป ปั๊มน้ำมัน ใกล้สุด',
           'พาไป ร้านอาหาร ใกล้ฉัน',
           'นำทางไป ตำบลโสกนกเต็น หมู่ 2',
+          'กลับศาล',
           'หยุดนำทาง',
         ],
       ),

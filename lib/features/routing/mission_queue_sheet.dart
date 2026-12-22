@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/config/app_preferences.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/google_maps_io_service.dart';
 import '../../core/routing/mission_queue_service.dart';
@@ -249,6 +250,30 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
                     label: const Text('+ คาเฟ่', style: TextStyle(fontSize: 12)),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _quickAddNearest(label: 'คาเฟ่', category: 'cafe'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.account_balance, size: 16, color: Colors.indigo),
+                    label: Text('+ กลับ${AppPreferences.homeBaseName}', style: const TextStyle(fontSize: 12)),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      setState(() {
+                        _stops.add(
+                          MissionStop(
+                            id: 'home_base_${DateTime.now().millisecondsSinceEpoch}',
+                            kind: MissionStopKind.waypoint,
+                            label: AppPreferences.homeBaseName,
+                            subtitle: 'จุดฐาน / สำนักงาน',
+                            lat: AppPreferences.homeBaseLat,
+                            lng: AppPreferences.homeBaseLng,
+                            category: 'government',
+                          ),
+                        );
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('เพิ่มจุดหมายปลายทางกลับ: ${AppPreferences.homeBaseName}')),
+                      );
+                    },
                   ),
                 ],
               ),

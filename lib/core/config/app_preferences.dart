@@ -12,6 +12,14 @@ class AppPreferences {
   static const String metaPhotoWatermark = 'pref_photo_watermark';
   static const String metaPoiCategories = 'pref_poi_categories_v1';
   static const String metaThemeMode = 'pref_theme_mode';
+  static const String metaHomeBaseName = 'pref_home_base_name';
+  static const String metaHomeBaseLat = 'pref_home_base_lat';
+  static const String metaHomeBaseLng = 'pref_home_base_lng';
+
+  /// Default Home Base (Phol Provincial Court — user customizable in Settings).
+  static String homeBaseName = 'ศาลจังหวัดพล';
+  static double homeBaseLat = 15.81650;
+  static double homeBaseLng = 102.59880;
 
   /// Reactive app theme mode (`system`, `light`, or `dark`).
   static final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier(ThemeMode.system);
@@ -78,6 +86,14 @@ class AppPreferences {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    final hbName = (await db.getSyncMeta(metaHomeBaseName))?.trim();
+    if (hbName != null && hbName.isNotEmpty) homeBaseName = hbName;
+    final hbLat = double.tryParse((await db.getSyncMeta(metaHomeBaseLat)) ?? '');
+    final hbLng = double.tryParse((await db.getSyncMeta(metaHomeBaseLng)) ?? '');
+    if (hbLat != null && hbLng != null && hbLat.abs() <= 90 && hbLng.abs() <= 180) {
+      homeBaseLat = hbLat;
+      homeBaseLng = hbLng;
+    }
   }
 
   static Future<void> setProximityAlertMeters(AppDatabase db, double meters) async {
@@ -113,5 +129,19 @@ class AppPreferences {
       ThemeMode.system => 'system',
     };
     await db.setSyncMeta(metaThemeMode, raw);
+  }
+
+  static Future<void> setHomeBase(
+    AppDatabase db, {
+    required String name,
+    required double lat,
+    required double lng,
+  }) async {
+    homeBaseName = name.trim().isEmpty ? 'สำนักงาน' : name.trim();
+    homeBaseLat = lat;
+    homeBaseLng = lng;
+    await db.setSyncMeta(metaHomeBaseName, homeBaseName);
+    await db.setSyncMeta(metaHomeBaseLat, lat.toStringAsFixed(6));
+    await db.setSyncMeta(metaHomeBaseLng, lng.toStringAsFixed(6));
   }
 }

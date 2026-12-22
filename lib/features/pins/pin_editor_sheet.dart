@@ -13,6 +13,7 @@ import '../../core/io/pin_import_service.dart';
 import '../../core/io/thai_address_parser.dart';
 import '../../core/search/smart_search_helper.dart';
 import '../../core/search/voice_search_service.dart';
+import 'photo_viewer_dialog.dart';
 import 'qr_share_sheet.dart';
 
 export '../../core/io/thai_address_parser.dart'
@@ -983,14 +984,23 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                 const SizedBox(height: 8),
                 Stack(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.file(
-                        File(_photoPath!),
-                        height: 120,
-                        width: double.infinity,
-                        fit: BoxFit.cover,
-                        cacheWidth: 640,
+                    GestureDetector(
+                      onTap: () => PhotoViewerDialog.show(
+                        context,
+                        photoPath: _photoPath!,
+                        title: _houseNoCtrl.text.trim().isNotEmpty
+                            ? 'บ้านเลขที่ ${_houseNoCtrl.text.trim()}'
+                            : 'รูปถ่ายหน้าบ้าน',
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(_photoPath!),
+                          height: 120,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          cacheWidth: 640,
+                        ),
                       ),
                     ),
                     Positioned(
@@ -1140,14 +1150,21 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                           ),
                         ),
                         if (hasPhoto)
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: Image.file(
-                              File(log.photoPath!),
-                              width: 46,
-                              height: 46,
-                              fit: BoxFit.cover,
-                              cacheWidth: 160,
+                          GestureDetector(
+                            onTap: () => PhotoViewerDialog.show(
+                              context,
+                              photoPath: log.photoPath!,
+                              title: 'บ้านเลขที่ ${pin.houseNo} · วันที่ $dateStr',
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Image.file(
+                                File(log.photoPath!),
+                                width: 46,
+                                height: 46,
+                                fit: BoxFit.cover,
+                                cacheWidth: 160,
+                              ),
                             ),
                           ),
                       ],

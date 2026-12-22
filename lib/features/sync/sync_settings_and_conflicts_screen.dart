@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -47,6 +48,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   final _apiKeyCtrl = TextEditingController();
   final _longdoKeyCtrl = TextEditingController();
   final _assigneeCtrl = TextEditingController();
+  final _homeBaseCtrl = TextEditingController(text: AppPreferences.homeBaseName);
   final _voiceService = const VoiceSearchService();
   final Map<String, SyncConflict> _conflicts = {};
 
@@ -511,6 +513,72 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                             await AppPreferences.setPhotoWatermarkEnabled(widget.db, v);
                             setState(() => _photoWatermark = v);
                           },
+                        ),
+                        const Divider(height: 16),
+                        Text('จุดฐาน / สำนักงาน (สำหรับคำสั่ง "กลับศาล / กลับสำนักงาน")',
+                            style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _homeBaseCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'ชื่อสำนักงาน / ศาล',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                onSubmitted: (v) => AppPreferences.setHomeBase(
+                                  widget.db,
+                                  name: v,
+                                  lat: AppPreferences.homeBaseLat,
+                                  lng: AppPreferences.homeBaseLng,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                try {
+                                  final pos = await Geolocator.getCurrentPosition(
+                                    locationSettings: const LocationSettings(
+                                      accuracy: LocationAccuracy.high,
+                                      timeLimit: Duration(seconds: 8),
+                                    ),
+                                  );
+                                  await AppPreferences.setHomeBase(
+                                    widget.db,
+                                    name: _homeBaseCtrl.text,
+                                    lat: pos.latitude,
+                                    lng: pos.longitude,
+                                  );
+                                  if (mounted) {
+                                    setState(() {});
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'ตั้งฐาน "${AppPreferences.homeBaseName}" เป็นพิกัดปัจจุบันแล้ว',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('จับพิกัด GPS ไม่สำเร็จ: $e')),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(Icons.my_location, size: 17),
+                              label: const Text('ตั้งจาก GPS', style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'พิกัดปัจจุบันของฐาน: ${AppPreferences.homeBaseLat.toStringAsFixed(5)}, ${AppPreferences.homeBaseLng.toStringAsFixed(5)}',
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                         const Divider(height: 16),
                         Text('ระยะเรดาร์เตือนหมุด "รอเยี่ยม"', style: Theme.of(context).textTheme.labelLarge),

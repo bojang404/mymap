@@ -17,6 +17,7 @@ enum VoiceControlAction {
   startTripLog,
   stopTripLog,
   goToMyLocation,
+  goHomeBase,
 }
 
 /// Thai-aware query understanding for offline & hybrid map search:
@@ -168,6 +169,12 @@ class SmartSearchHelper {
         t.contains('ตำแหน่งปัจจุบัน') ||
         t.contains('กลับไปตำแหน่ง')) {
       return VoiceControlAction.goToMyLocation;
+    }
+    if (t.contains('กลับศาล') ||
+        t.contains('กลับสำนักงาน') ||
+        t.contains('กลับฐาน') ||
+        t.contains('กลับออฟฟิศ')) {
+      return VoiceControlAction.goHomeBase;
     }
     return VoiceControlAction.none;
   }
