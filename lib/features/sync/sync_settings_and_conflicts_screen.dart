@@ -14,6 +14,7 @@ import '../../core/db/app_database.dart';
 import '../../core/search/longdo_search_service.dart';
 import '../../core/search/search_history_service.dart';
 import '../../core/search/voice_search_service.dart';
+import '../../core/sync/supabase_sync_service.dart';
 import '../../core/sync/sync_service.dart';
 
 /// Unified Settings screen for MyMap:
@@ -47,6 +48,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   final _urlCtrl = TextEditingController();
   final _apiKeyCtrl = TextEditingController();
   final _longdoKeyCtrl = TextEditingController();
+  final _supabaseUrlCtrl = TextEditingController();
+  final _supabaseKeyCtrl = TextEditingController();
   final _assigneeCtrl = TextEditingController();
   final _homeBaseCtrl = TextEditingController(text: AppPreferences.homeBaseName);
   final _voiceService = const VoiceSearchService();
@@ -54,9 +57,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
 
   bool _loading = true;
   bool _syncing = false;
+  bool _supabaseSyncing = false;
   bool _testingConnection = false;
   bool _obscureSyncKey = true;
+  bool _obscureSupabaseKey = true;
   bool _obscureLongdoKey = true;
+  bool _supabaseFilterByOfficer = false;
   bool _enablePhotoSync = LowRamConfig.enablePhotoSyncByDefault;
   bool _photoWatermark = AppPreferences.photoWatermarkEnabled;
   double _proximityMeters = AppPreferences.proximityAlertMeters;
@@ -64,6 +70,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   int _pendingCount = 0;
   List<HousePin> _conflictedPins = const [];
   String _lastPull = '-';
+  String _lastSupabaseSync = '-';
   int _dbBytes = 0;
   int _packsBytes = 0;
   int _photosBytes = 0;
@@ -80,7 +87,10 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     _urlCtrl.dispose();
     _apiKeyCtrl.dispose();
     _longdoKeyCtrl.dispose();
+    _supabaseUrlCtrl.dispose();
+    _supabaseKeyCtrl.dispose();
     _assigneeCtrl.dispose();
+    _homeBaseCtrl.dispose();
     super.dispose();
   }
 
@@ -106,6 +116,9 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
       final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
       final savedLongdo = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
+      final savedSbUrl = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseUrl);
+      final savedSbKey = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseKey);
+      final lastSbSync = await widget.db.getSyncMeta(SupabaseSyncService.metaLastSupabaseSync);
       final lastPull = await widget.db.getSyncMeta('last_pull_cursor');
       final pending = await widget.db.getPendingSyncPins(limit: 500);
       final conflicts = await widget.db.getConflictedPins();
@@ -132,6 +145,13 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
         _longdoKeyCtrl.text = (savedLongdo != null && savedLongdo.isNotEmpty)
             ? savedLongdo
             : kLongdoApiKey;
+        _supabaseUrlCtrl.text = (savedSbUrl != null && savedSbUrl.isNotEmpty)
+            ? savedSbUrl
+            : SupabaseSyncService.defaultSupabaseUrl;
+        _supabaseKeyCtrl.text = savedSbKey ?? '';
+        _lastSupabaseSync = (lastSbSync != null && lastSbSync.isNotEmpty)
+            ? lastSbSync.replaceFirst('T', ' ').split('.').first
+            : 'ยังไม่เคยซิงก์กับ Court Pin Map';
         _proximityMeters = AppPreferences.proximityAlertMeters;
         _ttsRate = AppPreferences.ttsSpeechRate;
         _lastPull = (lastPull != null && lastPull.isNotEmpty) ? lastPull : 'ยังไม่เคยดึงข้อมูล';
@@ -150,6 +170,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     await widget.db.setSyncMeta(SyncSettingsScreen.metaWebAppUrl, _urlCtrl.text.trim());
     await widget.db.setSyncMeta(SyncSettingsScreen.metaApiKey, _apiKeyCtrl.text.trim());
     await widget.db.setSyncMeta(SyncSettingsScreen.metaLongdoApiKey, _longdoKeyCtrl.text.trim());
+    await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseUrl, _supabaseUrlCtrl.text.trim());
+    await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseKey, _supabaseKeyCtrl.text.trim());
     if (showToast && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('บันทึกการตั้งค่าแล้ว')),
@@ -225,6 +247,50 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       );
     } finally {
       if (mounted) setState(() => _testingConnection = false);
+    }
+  }
+
+  SupabaseSyncService _buildSupabaseService() {
+    return SupabaseSyncService(
+      db: widget.db,
+      supabaseUrl: _supabaseUrlCtrl.text.trim(),
+      supabaseAnonKey: _supabaseKeyCtrl.text.trim(),
+    );
+  }
+
+  Future<void> _testSupabaseConnection() async {
+    await _saveSettings(showToast: false);
+    setState(() => _testingConnection = true);
+    try {
+      final res = await _buildSupabaseService().testConnection();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.ok ? '✅ ${res.message}' : '❌ ${res.message}')),
+      );
+    } finally {
+      if (mounted) setState(() => _testingConnection = false);
+    }
+  }
+
+  Future<void> _runSupabaseSyncNow() async {
+    await _saveSettings(showToast: false);
+    setState(() => _supabaseSyncing = true);
+    try {
+      final officerFilter = _supabaseFilterByOfficer ? _assigneeCtrl.text.trim() : '';
+      final summary = await _buildSupabaseService().syncNow(
+        officerFilter: officerFilter,
+        enablePhotoSync: _enablePhotoSync,
+      );
+      await _loadState();
+      if (!mounted) return;
+      final text = summary.offline
+          ? 'ขณะนี้ออฟไลน์ ข้อมูลจะเก็บไว้ในคิวรอซิงก์'
+          : summary.errors.isNotEmpty
+              ? 'ซิงก์ Supabase ผิดพลาด: ${summary.errors.first}'
+              : '✅ ซิงก์ Court Pin Map สำเร็จ: ส่งขึ้น ${summary.pushedCount}, ดึงลง ${summary.pulledCount} รายการ';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    } finally {
+      if (mounted) setState(() => _supabaseSyncing = false);
     }
   }
 
@@ -347,6 +413,94 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               padding: const EdgeInsets.all(14),
               children: [
                 // 1. Connections & API Keys
+                // 0. Court Pin Map Shared Supabase Bridge
+                Card(
+                  color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.25),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.cloud_sync, size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'เชื่อมโยง Court Pin Map (Supabase)',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'ซิงก์หมายรอส่งและผลปิดหมายร่วมกับเว็บ Court Pin Map อัตโนมัติ (ล่าสุด: $_lastSupabaseSync)',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _supabaseUrlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Supabase Project URL',
+                            hintText: 'https://xxxx.supabase.co',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _supabaseKeyCtrl,
+                          obscureText: _obscureSupabaseKey,
+                          decoration: InputDecoration(
+                            labelText: 'Supabase Publishable Key (anon)',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscureSupabaseKey ? Icons.visibility_off : Icons.visibility, size: 18),
+                              onPressed: () => setState(() => _obscureSupabaseKey = !_obscureSupabaseKey),
+                            ),
+                          ),
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          value: _supabaseFilterByOfficer,
+                          onChanged: (v) => setState(() => _supabaseFilterByOfficer = v ?? false),
+                          title: const Text('ดึงเฉพาะหมายของเจ้าหน้าที่ตามชื่อที่ตั้งไว้ด้านล่าง'),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _supabaseSyncing ? null : _runSupabaseSyncNow,
+                              icon: _supabaseSyncing
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.sync, size: 18),
+                              label: const Text('ซิงก์กับ Court Pin Map'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _testingConnection ? null : _testSupabaseConnection,
+                              icon: const Icon(Icons.check_circle_outline, size: 18),
+                              label: const Text('ทดสอบ Supabase'),
+                            ),
+                            OutlinedButton(
+                              onPressed: _supabaseSyncing ? null : () => _saveSettings(),
+                              child: const Text('บันทึก'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
