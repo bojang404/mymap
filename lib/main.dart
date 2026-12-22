@@ -579,75 +579,66 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _runQuickSync() async {
     if (_syncing) return;
-    final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
-    final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
-    final url = (savedUrl != null && savedUrl.isNotEmpty) ? savedUrl : kSyncWebAppUrl;
-    final key = (savedKey != null && savedKey.isNotEmpty) ? savedKey : kSyncApiKey;
-
+    final savedBackend = await widget.db.getSyncMeta(SupabaseSyncService.metaPrimaryBackend);
     final savedSbUrl = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseUrl);
     final savedSbKey = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseKey);
+    final savedFilterOfficer = await widget.db.getSyncMeta(SupabaseSyncService.metaFilterByOfficer);
     final sbUrl = (savedSbUrl != null && savedSbUrl.isNotEmpty)
         ? savedSbUrl
         : SupabaseSyncService.defaultSupabaseUrl;
     final sbKey = (savedSbKey ?? '').trim();
     final hasSupabase = sbUrl.startsWith('http') && sbKey.isNotEmpty;
 
-    if (url.isEmpty && !hasSupabase) {
+    final savedUrl = await widget.db.getSyncMeta(SyncSettingsScreen.metaWebAppUrl);
+    final savedKey = await widget.db.getSyncMeta(SyncSettingsScreen.metaApiKey);
+    final url = (savedUrl != null && savedUrl.isNotEmpty) ? savedUrl : kSyncWebAppUrl;
+    final key = (savedKey != null && savedKey.isNotEmpty) ? savedKey : kSyncApiKey;
+
+    final useSupabase =
+        (savedBackend == 'supabase' && hasSupabase) || (savedBackend == null && hasSupabase);
+
+    if (!useSupabase && url.isEmpty) {
       if (mounted) await _openSyncSettings();
       return;
     }
 
     setState(() => _syncing = true);
     try {
-      var pushed = 0;
-      var pulled = 0;
-      var offline = false;
-      final errors = <String>[];
-      var conflictCount = 0;
-
-      if (hasSupabase) {
+      if (useSupabase) {
+        final officerFilter =
+            savedFilterOfficer == 'true' ? AppPreferences.defaultAssignee.trim() : '';
         final sbService = SupabaseSyncService(
           db: widget.db,
           supabaseUrl: sbUrl,
           supabaseAnonKey: sbKey,
         );
-        final sbRes = await sbService.syncNow();
-        if (sbRes.offline) {
-          offline = true;
-        } else {
-          pushed += sbRes.pushedCount;
-          pulled += sbRes.pulledCount;
-          errors.addAll(sbRes.errors);
-        }
+        final summary = await sbService.syncNow(officerFilter: officerFilter);
+        if (!mounted) return;
+        final msg = summary.offline
+            ? 'ไม่มีอินเทอร์เน็ต — ข้อมูลยังเก็บไว้ในเครื่องอย่างปลอดภัย'
+            : summary.errors.isNotEmpty
+                ? 'ซิงก์ Court Pin Map ผิดพลาด: ${summary.errors.first}'
+                : 'ซิงก์ Court Pin Map สำเร็จ: ส่ง ${summary.pushedCount}, รับ ${summary.pulledCount}';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        return;
       }
 
-      if (!offline && url.isNotEmpty) {
-        final service = SyncService(
-          db: widget.db,
-          webAppUrl: url,
-          apiKey: key.isEmpty ? null : key,
-        );
-        final summary = await service.syncAll();
-        if (summary.offline) {
-          offline = true;
-        } else {
-          pushed += summary.pushedCount;
-          pulled += summary.pulledCount;
-          conflictCount += summary.conflicts.length;
-          errors.addAll(summary.errors);
-          for (final c in summary.conflicts) {
-            _cachedConflicts[c.pinId] = c;
-          }
-        }
+      final service = SyncService(
+        db: widget.db,
+        webAppUrl: url,
+        apiKey: key.isEmpty ? null : key,
+      );
+      final summary = await service.syncAll();
+      for (final c in summary.conflicts) {
+        _cachedConflicts[c.pinId] = c;
       }
-
       if (!mounted) return;
-      final msg = offline
+      final msg = summary.offline
           ? 'ไม่มีอินเทอร์เน็ต — ข้อมูลยังเก็บไว้ในเครื่องอย่างปลอดภัย'
-          : errors.isNotEmpty
-              ? 'ซิงก์มีข้อผิดพลาด: ${errors.first}'
-              : 'ซิงก์สำเร็จ${hasSupabase ? ' (รวม Court Pin Map)' : ''}: ส่ง $pushed, รับ $pulled'
-                  '${conflictCount > 0 ? ', ขัดแย้ง $conflictCount' : ''}';
+          : summary.errors.isNotEmpty
+              ? 'ซิงก์มีข้อผิดพลาด: ${summary.errors.first}'
+              : 'ซิงก์สำเร็จ: ส่ง ${summary.pushedCount}, รับ ${summary.pulledCount}'
+                  '${summary.conflicts.isNotEmpty ? ', ขัดแย้ง ${summary.conflicts.length}' : ''}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } finally {
       if (mounted) setState(() => _syncing = false);
@@ -671,6 +662,7 @@ class _HomeShellState extends State<HomeShell> {
           defaultWebAppUrl: kSyncWebAppUrl,
           defaultApiKey: kSyncApiKey,
           cachedConflicts: _cachedConflicts,
+          onLaunchMissionStops: (stops) => _launchMissionStops(stops),
         ),
       ),
     );

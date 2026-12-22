@@ -154,7 +154,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun compressPhotoInPlace(file: File, maxDim: Int = 1280) {
+    private fun compressPhotoInPlace(file: File, maxWidth: Int = 640, jpegQuality: Int = 68) {
         try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, opts)
@@ -162,17 +162,17 @@ class MainActivity : FlutterActivity() {
             val h = opts.outHeight
             if (w <= 0 || h <= 0) return
             var sample = 1
-            while ((w / sample) > maxDim * 2 || (h / sample) > maxDim * 2) {
+            while ((w / sample) > maxWidth * 2 && (h / sample) > maxWidth * 2) {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
             val rawBmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return
             val bmp = applyExifOrientation(file, rawBmp)
-            val scale = minOf(1.0f, maxDim.toFloat() / maxOf(bmp.width, bmp.height).toFloat())
+            val scale = if (bmp.width > maxWidth) maxWidth.toFloat() / bmp.width.toFloat() else 1.0f
             val finalBmp = if (scale < 1.0f) {
                 Bitmap.createScaledBitmap(
                     bmp,
-                    (bmp.width * scale).toInt().coerceAtLeast(1),
+                    maxWidth,
                     (bmp.height * scale).toInt().coerceAtLeast(1),
                     true,
                 ).also { if (it != bmp) bmp.recycle() }
@@ -180,7 +180,7 @@ class MainActivity : FlutterActivity() {
                 bmp
             }
             FileOutputStream(file).use { out ->
-                finalBmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
             }
             finalBmp.recycle()
         } catch (_: Exception) {
@@ -224,7 +224,7 @@ class MainActivity : FlutterActivity() {
             val canvas = Canvas(mutable)
             val w = mutable.width.toFloat()
             val h = mutable.height.toFloat()
-            val textSize = (minOf(w, h) * 0.032f).coerceIn(18f, 44f)
+            val textSize = (minOf(w, h) * 0.036f).coerceIn(18f, 38f)
             val padX = textSize * 0.8f
             val padY = textSize * 0.6f
             val lineGap = textSize * 0.35f
@@ -262,7 +262,7 @@ class MainActivity : FlutterActivity() {
             }
 
             FileOutputStream(file).use { out ->
-                mutable.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                mutable.compress(Bitmap.CompressFormat.JPEG, 68, out)
             }
             mutable.recycle()
             true

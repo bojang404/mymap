@@ -6,10 +6,13 @@ import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 
 import '../db/app_database.dart';
+import '../io/thai_address_parser.dart';
+import '../routing/mission_queue_service.dart';
 import 'sync_service.dart';
 
 /// Bidirectional Supabase Sync Service bridging MyMap (Flutter Android)
-/// and Court Pin Map (Web/PWA) via the shared `public.delivery_records` table.
+/// and Court Pin Map (Web/PWA) via shared `public.delivery_records` and
+/// `public.village_overrides` tables.
 class SupabaseSyncService {
   SupabaseSyncService({
     required AppDatabase db,
@@ -33,6 +36,10 @@ class SupabaseSyncService {
   static const String metaSupabaseUrl = 'sync_supabase_url';
   static const String metaSupabaseKey = 'sync_supabase_anon_key';
   static const String metaLastSupabaseSync = 'last_supabase_sync';
+  static const String metaFilterByOfficer = 'sync_supabase_filter_by_officer';
+  static const String metaPrimaryBackend = 'sync_primary_backend'; // 'supabase' | 'sheets'
+
+  static const int maxInlinePhotoBytes = 600 * 1024;
 
   static final RegExp _uuidRegex = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
@@ -69,7 +76,7 @@ class SupabaseSyncService {
         options: Options(headers: _headers),
       );
       if (res.statusCode == 200) {
-        return (ok: true, message: 'เชื่อมต่อ Supabase Court Pin Map สำเร็จ');
+        return (ok: true, message: 'เชื่อมต่อ Supabase Court Pin Map สำเร็จ ✓');
       }
       return (ok: false, message: 'HTTP ${res.statusCode}');
     } catch (e) {
@@ -77,9 +84,35 @@ class SupabaseSyncService {
     }
   }
 
+  /// Splits `refCode` formatted as `"ผบE 999/2569 / แดง:ผบE 45/2569"` into
+  /// `(blackCase, redCase)` without cutting the Buddhist year after `/`.
+  static ({String blackCase, String redCase}) splitCaseNumbers(String? refCode) {
+    final raw = (refCode ?? '').trim();
+    if (raw.isEmpty) return (blackCase: '', redCase: '');
+    final redIdx = raw.indexOf('แดง:');
+    if (redIdx == -1) {
+      return (blackCase: raw, redCase: '');
+    }
+    final before = raw.substring(0, redIdx).replaceAll(RegExp(r'[/|\s]+$'), '').trim();
+    final after = raw.substring(redIdx + 'แดง:'.length).trim();
+    return (blackCase: before, redCase: after);
+  }
+
+  /// Extracts `document_type` from the leading pipe segment of `note` if present.
+  static String extractDocType(String note) {
+    final t = note.trim();
+    if (t.isEmpty) return 'หมายเรียกและสำเนาคำฟ้อง';
+    final first = t.split('|').first.trim();
+    if (first.contains('หมาย') || first.contains('คำบังคับ') || first.contains('คำสั่ง')) {
+      return first;
+    }
+    return 'หมายเรียกและสำเนาคำฟ้อง';
+  }
+
   /// Bidirectional sync:
-  /// 1) Push locally modified `PENDING` HousePins up to `delivery_records`
-  /// 2) Pull latest `delivery_records` from Supabase (filtered by [officerFilter] if provided)
+  /// 1) Push locally modified `PENDING` HousePins (including deletes) to `delivery_records`
+  /// 2) Pull latest `delivery_records` from Supabase into `house_pins`
+  /// 3) Pull shared `village_overrides` from Supabase into `place_landmarks`
   Future<SyncSummary> syncNow({
     String officerFilter = '',
     bool enablePhotoSync = false,
@@ -110,29 +143,56 @@ class SupabaseSyncService {
     var photosUploaded = 0;
     final errors = <String>[];
 
-    // 1. Push local PENDING pins -> Supabase `delivery_records`
-    final pendingPins = await _db.getPendingSyncPins(limit: 100);
+    // 1. Push local PENDING pins (upsert active + delete soft-deleted)
+    final pendingPins = await _db.getPendingSyncPins(limit: 150);
     for (final pin in pendingPins) {
-      if (pin.deletedAt != null) continue;
+      final isUuid = _uuidRegex.hasMatch(pin.id);
+
+      if (pin.deletedAt != null) {
+        if (isUuid) {
+          try {
+            await _dio.delete<dynamic>(
+              '$_supabaseUrl/rest/v1/delivery_records',
+              queryParameters: {'id': 'eq.${pin.id}'},
+              options: Options(headers: _headers),
+            );
+            await (_db.update(_db.housePins)..where((t) => t.id.equals(pin.id))).write(
+              const HousePinsCompanion(syncStatus: Value('SYNCED')),
+            );
+            pushed++;
+          } catch (e) {
+            errors.add('ลบหมุด ${pin.houseNo}: $e');
+          }
+        } else {
+          await (_db.update(_db.housePins)..where((t) => t.id.equals(pin.id))).write(
+            const HousePinsCompanion(syncStatus: Value('SYNCED')),
+          );
+        }
+        continue;
+      }
+
       try {
-        String imageUrl = pin.photoDriveId?.trim() ?? '';
+        String? imageUrl = (pin.photoDriveId != null &&
+                pin.photoDriveId!.trim().isNotEmpty &&
+                pin.photoDriveId!.trim() != 'ไม่มีรูปภาพ')
+            ? pin.photoDriveId!.trim()
+            : null;
+
         if (enablePhotoSync &&
-            imageUrl.isEmpty &&
+            imageUrl == null &&
             pin.photoPath != null &&
             pin.photoPath!.isNotEmpty) {
           final f = File(pin.photoPath!);
           if (await f.exists()) {
             final bytes = await f.readAsBytes();
-            if (bytes.length <= 250 * 1024) {
+            if (bytes.length <= maxInlinePhotoBytes) {
               imageUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
               photosUploaded++;
             }
           }
         }
-        if (imageUrl.isEmpty) imageUrl = 'ไม่มีรูปภาพ';
 
         final payload = _pinToSupabaseRow(pin, imageUrl: imageUrl);
-        final isUuid = _uuidRegex.hasMatch(pin.id);
 
         if (isUuid) {
           payload['id'] = pin.id;
@@ -162,9 +222,7 @@ class SupabaseSyncService {
         await (_db.update(_db.housePins)..where((t) => t.id.equals(pin.id))).write(
           HousePinsCompanion(
             syncStatus: const Value('SYNCED'),
-            photoDriveId: imageUrl != 'ไม่มีรูปภาพ'
-                ? Value(imageUrl)
-                : Value(pin.photoDriveId),
+            photoDriveId: imageUrl != null ? Value(imageUrl) : Value(pin.photoDriveId),
           ),
         );
         pushed++;
@@ -177,7 +235,7 @@ class SupabaseSyncService {
     try {
       final queryParams = <String, String>{
         'select':
-            'id,timestamp_th,black_case_number,red_case_number,party_name,party_role,document_type,delivery_status,lat,lng,house_no,moo,village_name,soi,road,subdistrict,district,province,note,officer_name,image_url,updated_at',
+            'id,timestamp_th,black_case_number,red_case_number,due_date,party_name,party_role,document_type,delivery_status,lat,lng,house_no,moo,village_name,soi,road,subdistrict,district,province,note,officer_name,image_url,updated_at',
         'order': 'updated_at.desc',
         'limit': '300',
       };
@@ -205,7 +263,7 @@ class SupabaseSyncService {
           continue;
         }
 
-        // Preserve any local PENDING edits so unsynced field work is never overwritten
+        // Never overwrite local unsynced field edits
         final existing = await _db.getPinById(id);
         if (existing != null && existing.syncStatus == 'PENDING') {
           continue;
@@ -213,12 +271,7 @@ class SupabaseSyncService {
 
         final road = (raw['road'] ?? '').toString().trim();
         final soi = (raw['soi'] ?? '').toString().trim();
-        final village = (raw['village_name'] ?? '').toString().trim();
-        final roadOrSoi = [
-          if (village.isNotEmpty) village,
-          if (soi.isNotEmpty) 'ซ.$soi',
-          if (road.isNotEmpty) 'ถ.$road',
-        ].join(' ').trim();
+        final roadOrSoi = combineRoadAndSoi(soi == '-' ? '' : soi, road == '-' ? '' : road);
 
         final blackNo = (raw['black_case_number'] ?? '').toString().trim();
         final redNo = (raw['red_case_number'] ?? '').toString().trim();
@@ -227,10 +280,18 @@ class SupabaseSyncService {
           if (redNo.isNotEmpty) 'แดง:$redNo',
         ].join(' / ');
 
+        final docType = (raw['document_type'] ?? '').toString().trim();
+        final dueDate = (raw['due_date'] ?? '').toString().trim();
+        final rawNote = (raw['note'] ?? '').toString().trim();
+        final noteParts = <String>[
+          if (docType.isNotEmpty && !rawNote.contains(docType)) docType,
+          if (dueDate.isNotEmpty && !rawNote.contains(dueDate)) 'นัด/ครบกำหนด: $dueDate',
+          if (rawNote.isNotEmpty) rawNote,
+        ];
+
         final imgUrl = (raw['image_url'] ?? '').toString().trim();
         final updatedAt =
-            DateTime.tryParse((raw['updated_at'] ?? '').toString()) ??
-                DateTime.now();
+            DateTime.tryParse((raw['updated_at'] ?? '').toString()) ?? DateTime.now().toUtc();
 
         toUpsert.add(
           HousePinsCompanion.insert(
@@ -238,7 +299,7 @@ class SupabaseSyncService {
             houseNo: (raw['house_no'] ?? '').toString().trim().isNotEmpty
                 ? (raw['house_no'] ?? '').toString().trim()
                 : (raw['party_name'] ?? '-').toString().trim(),
-            moo: Value((raw['moo'] ?? '').toString().trim()),
+            moo: Value(_cleanDash((raw['moo'] ?? '').toString())),
             roadOrSoi: Value(roadOrSoi),
             subdistrict: Value((raw['subdistrict'] ?? '').toString().trim()),
             district: Value((raw['district'] ?? '').toString().trim()),
@@ -253,7 +314,7 @@ class SupabaseSyncService {
             visitStatus: Value(
               _mapCourtStatusToMyMap((raw['delivery_status'] ?? '').toString()),
             ),
-            note: Value((raw['note'] ?? '').toString().trim()),
+            note: Value(noteParts.join(' | ')),
             photoDriveId: Value(
               (imgUrl.isNotEmpty && imgUrl != 'ไม่มีรูปภาพ') ? imgUrl : null,
             ),
@@ -271,6 +332,9 @@ class SupabaseSyncService {
         pulled = toUpsert.length;
       }
 
+      // 3. Best-effort pull of shared `village_overrides` into `place_landmarks`
+      await _pullVillageOverrides();
+
       await _db.setSyncMeta(
         metaLastSupabaseSync,
         DateTime.now().toIso8601String(),
@@ -287,6 +351,82 @@ class SupabaseSyncService {
       errors: errors,
       offline: false,
     );
+  }
+
+  /// Pulls shared court-maintained `public.village_overrides` into local `place_landmarks`.
+  Future<int> _pullVillageOverrides() async {
+    try {
+      final res = await _dio.get<dynamic>(
+        '$_supabaseUrl/rest/v1/village_overrides?select=id,a,t,m,moo,soi,road,lat,lon,type,deleted&deleted=eq.false&limit=500',
+        options: Options(headers: _headers),
+      );
+      if (res.data is! List) return 0;
+      final rows = res.data as List;
+      final entries = <PlaceLandmarksCompanion>[];
+      for (final raw in rows) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString().trim();
+        final lat = (raw['lat'] as num?)?.toDouble();
+        final lon = (raw['lon'] as num?)?.toDouble();
+        final name = (raw['m'] ?? '').toString().trim();
+        if (id.isEmpty || lat == null || lon == null || name.isEmpty) continue;
+        final a = (raw['a'] ?? '').toString().trim();
+        final t = (raw['t'] ?? '').toString().trim();
+        final moo = _cleanDash((raw['moo'] ?? '').toString());
+        final soi = _cleanDash((raw['soi'] ?? '').toString());
+        final road = _cleanDash((raw['road'] ?? '').toString());
+        final fullLabel = [
+          name,
+          if (moo.isNotEmpty && !name.contains('หมู่')) 'หมู่ $moo',
+          if (t.isNotEmpty && !name.contains(t)) 'ต.$t',
+          if (a.isNotEmpty && !name.contains(a)) 'อ.$a',
+        ].join(' ');
+        final typeRaw = (raw['type'] ?? '').toString();
+        final placeType = typeRaw.contains('ราชการ') ? 'government' : 'village';
+        entries.add(
+          PlaceLandmarksCompanion.insert(
+            id: 'cpm_ov_$id',
+            name: fullLabel,
+            placeType: Value(placeType),
+            soi: Value(soi),
+            road: Value(road),
+            lat: lat,
+            lng: lon,
+          ),
+        );
+      }
+      if (entries.isNotEmpty) {
+        await _db.seedLandmarksBatch(entries);
+      }
+      return entries.length;
+    } catch (_) {
+      // Optional table; ignore if not yet created in Supabase
+      return 0;
+    }
+  }
+
+  /// Syncs with Court Pin Map and builds a ready-to-run `List<MissionStop>`
+  /// from all active `PENDING_VISIT` pins (optionally filtered by officer name).
+  Future<({SyncSummary sync, List<MissionStop> stops})> syncAndBuildPendingMission({
+    String officerFilter = '',
+  }) async {
+    final summary = await syncNow(officerFilter: officerFilter);
+    final allActive = await _db.getAllActivePins();
+    final cleanOfficer = officerFilter.trim();
+    final pending = allActive.where((p) {
+      if (p.visitStatus != 'PENDING_VISIT') return false;
+      if (cleanOfficer.isNotEmpty && p.assignee.trim() != cleanOfficer) return false;
+      return true;
+    }).toList();
+    return (
+      sync: summary,
+      stops: pending.map(MissionStop.fromHousePin).toList(),
+    );
+  }
+
+  static String _cleanDash(String raw) {
+    final t = raw.trim();
+    return (t.isEmpty || t == '-') ? '' : t;
   }
 
   static String _mapCourtStatusToMyMap(String deliveryStatus) {
@@ -307,9 +447,7 @@ class SupabaseSyncService {
             ? 'ส่งไม่ได้ (ย้ายออก)'
             : 'ส่งไม่ได้ (ไม่พบบ้านเลขที่)';
       case 'VISITED':
-        return note.contains('รับหมาย')
-            ? 'ส่งได้ (รับหมายไว้)'
-            : 'ปิดหมาย';
+        return note.contains('รับหมาย') ? 'ส่งได้ (รับหมายไว้)' : 'ปิดหมาย';
       default:
         return 'ปิดหมาย';
     }
@@ -328,20 +466,25 @@ class SupabaseSyncService {
 
   static Map<String, dynamic> _pinToSupabaseRow(
     HousePin pin, {
-    required String imageUrl,
+    String? imageUrl,
   }) {
     final latStr = pin.lat.toStringAsFixed(6);
     final lngStr = pin.lng.toStringAsFixed(6);
+    final cases = splitCaseNumbers(pin.refCode);
+    final splitAddr = parseRoadAndSoi(pin.roadOrSoi);
+    final docType = extractDocType(pin.note);
+
     return {
       'timestamp_th': _formatThaiNow(),
-      'black_case_number': (pin.refCode ?? '').split('/').first.trim(),
+      'black_case_number': cases.blackCase,
+      if (cases.redCase.isNotEmpty) 'red_case_number': cases.redCase,
       'party_name': pin.recipientName.trim().isNotEmpty
           ? pin.recipientName.trim()
           : pin.houseNo.trim(),
       'party_role': pin.recipientRole.trim().isNotEmpty
           ? pin.recipientRole.trim()
           : 'จำเลยที่ 1',
-      'document_type': 'หมายเรียกและสำเนาคำฟ้อง',
+      'document_type': docType,
       'delivery_status': _mapMyMapStatusToCourt(pin.visitStatus, pin.note),
       'lat': pin.lat,
       'lng': pin.lng,
@@ -349,7 +492,8 @@ class SupabaseSyncService {
       'map_link': 'https://www.google.com/maps?q=$latStr,$lngStr',
       'house_no': pin.houseNo.trim(),
       'moo': pin.moo.trim(),
-      'road': pin.roadOrSoi.trim(),
+      'soi': splitAddr.soi,
+      'road': splitAddr.road,
       'subdistrict': pin.subdistrict.trim(),
       'district': pin.district.trim(),
       'province': pin.province.trim().isNotEmpty ? pin.province.trim() : 'ขอนแก่น',
@@ -357,8 +501,9 @@ class SupabaseSyncService {
       'officer_name': pin.assignee.trim().isNotEmpty
           ? pin.assignee.trim()
           : 'ไม่ระบุเจ้าหน้าที่',
-      'image_url': imageUrl,
-      'updated_at': pin.updatedAt.toIso8601String(),
+      // Only send image_url when a real photo exists so existing Court Pin Map photos are never clobbered
+      if (imageUrl != null && imageUrl.isNotEmpty) 'image_url': imageUrl,
+      'updated_at': pin.updatedAt.toUtc().toIso8601String(),
     };
   }
 }

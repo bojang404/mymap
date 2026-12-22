@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
+import '../../core/routing/mission_queue_service.dart';
 import '../../core/search/longdo_search_service.dart';
 import '../../core/search/search_history_service.dart';
 import '../../core/search/voice_search_service.dart';
@@ -29,12 +30,14 @@ class SyncSettingsScreen extends StatefulWidget {
     required this.defaultWebAppUrl,
     required this.defaultApiKey,
     this.cachedConflicts = const {},
+    this.onLaunchMissionStops,
   });
 
   final AppDatabase db;
   final String defaultWebAppUrl;
   final String defaultApiKey;
   final Map<String, SyncConflict> cachedConflicts;
+  final ValueChanged<List<MissionStop>>? onLaunchMissionStops;
 
   static const metaWebAppUrl = 'sync_webapp_url';
   static const metaApiKey = 'sync_api_key';
@@ -63,6 +66,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
   bool _obscureSupabaseKey = true;
   bool _obscureLongdoKey = true;
   bool _supabaseFilterByOfficer = false;
+  String _primaryBackend = 'supabase'; // 'supabase' | 'sheets'
   bool _enablePhotoSync = LowRamConfig.enablePhotoSyncByDefault;
   bool _photoWatermark = AppPreferences.photoWatermarkEnabled;
   double _proximityMeters = AppPreferences.proximityAlertMeters;
@@ -118,6 +122,8 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       final savedLongdo = await widget.db.getSyncMeta(SyncSettingsScreen.metaLongdoApiKey);
       final savedSbUrl = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseUrl);
       final savedSbKey = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseKey);
+      final savedFilterOfficer = await widget.db.getSyncMeta(SupabaseSyncService.metaFilterByOfficer);
+      final savedBackend = await widget.db.getSyncMeta(SupabaseSyncService.metaPrimaryBackend);
       final lastSbSync = await widget.db.getSyncMeta(SupabaseSyncService.metaLastSupabaseSync);
       final lastPull = await widget.db.getSyncMeta('last_pull_cursor');
       final pending = await widget.db.getPendingSyncPins(limit: 500);
@@ -149,6 +155,10 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
             ? savedSbUrl
             : SupabaseSyncService.defaultSupabaseUrl;
         _supabaseKeyCtrl.text = savedSbKey ?? '';
+        _supabaseFilterByOfficer = savedFilterOfficer == 'true';
+        _primaryBackend = (savedBackend == 'sheets' || savedBackend == 'supabase')
+            ? savedBackend!
+            : ((savedSbKey != null && savedSbKey.trim().isNotEmpty) ? 'supabase' : 'sheets');
         _lastSupabaseSync = (lastSbSync != null && lastSbSync.isNotEmpty)
             ? lastSbSync.replaceFirst('T', ' ').split('.').first
             : 'ยังไม่เคยซิงก์กับ Court Pin Map';
@@ -172,6 +182,11 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     await widget.db.setSyncMeta(SyncSettingsScreen.metaLongdoApiKey, _longdoKeyCtrl.text.trim());
     await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseUrl, _supabaseUrlCtrl.text.trim());
     await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseKey, _supabaseKeyCtrl.text.trim());
+    await widget.db.setSyncMeta(
+      SupabaseSyncService.metaFilterByOfficer,
+      _supabaseFilterByOfficer ? 'true' : 'false',
+    );
+    await widget.db.setSyncMeta(SupabaseSyncService.metaPrimaryBackend, _primaryBackend);
     if (showToast && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('บันทึกการตั้งค่าแล้ว')),
@@ -289,6 +304,40 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               ? 'ซิงก์ Supabase ผิดพลาด: ${summary.errors.first}'
               : '✅ ซิงก์ Court Pin Map สำเร็จ: ส่งขึ้น ${summary.pushedCount}, ดึงลง ${summary.pulledCount} รายการ';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    } finally {
+      if (mounted) setState(() => _supabaseSyncing = false);
+    }
+  }
+
+  Future<void> _pullSupabaseMissionQueue() async {
+    await _saveSettings(showToast: false);
+    setState(() => _supabaseSyncing = true);
+    try {
+      final officerFilter = _supabaseFilterByOfficer ? _assigneeCtrl.text.trim() : '';
+      final res = await _buildSupabaseService().syncAndBuildPendingMission(
+        officerFilter: officerFilter,
+      );
+      await _loadState();
+      if (!mounted) return;
+      if (res.sync.offline) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ขณะนี้ออฟไลน์ — ดึงจากหมุดรอเยี่ยมในเครื่องแทน')),
+        );
+      } else if (res.sync.errors.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ซิงก์ผิดพลาด: ${res.sync.errors.first}')),
+        );
+      }
+      if (res.stops.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ไม่พบรายการ "รอส่งหมาย" ที่มีพิกัดสำหรับเริ่มภารกิจ')),
+        );
+        return;
+      }
+      if (widget.onLaunchMissionStops != null) {
+        Navigator.of(context).pop();
+        widget.onLaunchMissionStops!(res.stops);
+      }
     } finally {
       if (mounted) setState(() => _supabaseSyncing = false);
     }
@@ -412,8 +461,44 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
           : ListView(
               padding: const EdgeInsets.all(14),
               children: [
-                // 1. Connections & API Keys
-                // 0. Court Pin Map Shared Supabase Bridge
+                // 0. Primary Sync Backend Selector + Court Pin Map Shared Supabase Bridge
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('ระบบซิงก์หลัก (ปุ่มซิงก์ด่วนบนแผนที่)',
+                            style: Theme.of(context).textTheme.titleSmall),
+                        const SizedBox(height: 8),
+                        SegmentedButton<String>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: 'supabase',
+                              icon: Icon(Icons.cloud_sync, size: 17),
+                              label: Text('Court Pin Map'),
+                            ),
+                            ButtonSegment(
+                              value: 'sheets',
+                              icon: Icon(Icons.table_chart_outlined, size: 17),
+                              label: Text('Google Sheets'),
+                            ),
+                          ],
+                          selected: {_primaryBackend},
+                          onSelectionChanged: (sel) async {
+                            setState(() => _primaryBackend = sel.first);
+                            await widget.db.setSyncMeta(
+                              SupabaseSyncService.metaPrimaryBackend,
+                              _primaryBackend,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Card(
                   color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.25),
                   child: Padding(
@@ -466,7 +551,14 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                           contentPadding: EdgeInsets.zero,
                           dense: true,
                           value: _supabaseFilterByOfficer,
-                          onChanged: (v) => setState(() => _supabaseFilterByOfficer = v ?? false),
+                          onChanged: (v) async {
+                            final next = v ?? false;
+                            setState(() => _supabaseFilterByOfficer = next);
+                            await widget.db.setSyncMeta(
+                              SupabaseSyncService.metaFilterByOfficer,
+                              next ? 'true' : 'false',
+                            );
+                          },
                           title: const Text('ดึงเฉพาะหมายของเจ้าหน้าที่ตามชื่อที่ตั้งไว้ด้านล่าง'),
                         ),
                         Wrap(
@@ -484,6 +576,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                                   : const Icon(Icons.sync, size: 18),
                               label: const Text('ซิงก์กับ Court Pin Map'),
                             ),
+                            if (widget.onLaunchMissionStops != null)
+                              FilledButton.tonalIcon(
+                                onPressed: _supabaseSyncing ? null : _pullSupabaseMissionQueue,
+                                icon: const Icon(Icons.play_arrow, size: 18),
+                                label: const Text('ดึงหมายรอส่ง → ภารกิจ'),
+                              ),
                             OutlinedButton.icon(
                               onPressed: _testingConnection ? null : _testSupabaseConnection,
                               icon: const Icon(Icons.check_circle_outline, size: 18),
