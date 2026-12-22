@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../config/low_ram_config.dart';
 import '../db/app_database.dart';
+import '../../features/pins/pin_editor_sheet.dart';
 
 class SyncConflict {
   SyncConflict({
@@ -455,12 +456,14 @@ class SyncService {
   }
 
   Map<String, dynamic> _pinToPayload(HousePin pin) {
+    final split = parseRoadAndSoi(pin.roadOrSoi);
     return {
       'id': pin.id,
       'version': pin.version,
       'house_no': pin.houseNo,
       'moo': pin.moo,
-      'road_or_soi': pin.roadOrSoi,
+      'soi': split.soi,
+      'road': split.road,
       'subdistrict': pin.subdistrict,
       'district': pin.district,
       'province': pin.province,
@@ -470,6 +473,7 @@ class SyncService {
       'lng': pin.lng,
       'gps_accuracy': pin.gpsAccuracy,
       'visit_status': pin.visitStatus,
+      'assignee': pin.assignee,
       'note': pin.note,
       'photo_drive_id': pin.photoDriveId ?? '',
       'deleted_at': pin.deletedAt?.toUtc().toIso8601String() ?? '',
@@ -488,13 +492,18 @@ class SyncService {
     final zoneRaw = rec['zone_code']?.toString().trim() ?? '';
     final refRaw = rec['ref_code']?.toString().trim() ?? '';
     final photoDriveRaw = rec['photo_drive_id']?.toString().trim() ?? '';
+    final soiRaw = rec['soi']?.toString().trim() ?? '';
+    final roadRaw = rec['road']?.toString().trim() ?? '';
+    final combinedRoadOrSoi = (soiRaw.isNotEmpty || roadRaw.isNotEmpty)
+        ? combineRoadAndSoi(soiRaw, roadRaw)
+        : (rec['road_or_soi']?.toString() ?? '');
 
     return HousePinsCompanion(
       id: Value(id),
       version: Value(_toInt(rec['version']) ?? 1),
       houseNo: Value(rec['house_no']?.toString() ?? ''),
       moo: Value(rec['moo']?.toString() ?? ''),
-      roadOrSoi: Value(rec['road_or_soi']?.toString() ?? ''),
+      roadOrSoi: Value(combinedRoadOrSoi),
       subdistrict: Value(rec['subdistrict']?.toString() ?? ''),
       district: Value(rec['district']?.toString() ?? ''),
       province: Value(
@@ -512,6 +521,7 @@ class SyncService {
             ? rec['visit_status'].toString().trim()
             : 'PENDING_VISIT',
       ),
+      assignee: Value(rec['assignee']?.toString().trim() ?? ''),
       note: Value(rec['note']?.toString() ?? ''),
       photoDriveId: Value(photoDriveRaw.isEmpty ? null : photoDriveRaw),
       syncStatus: const Value('SYNCED'),

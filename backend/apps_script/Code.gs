@@ -6,11 +6,12 @@ const IDEMP_CACHE_TTL_SECONDS = 21600; // 6 hours (Apps Script max)
 const LOCK_TIMEOUT_MS = 30000;
 
 const HEADERS = [
-  'id', 'version', 'house_no', 'moo', 'road_or_soi', 'subdistrict', 'district',
+  'id', 'version', 'house_no', 'moo', 'soi', 'road', 'subdistrict', 'district',
   'province', 'zone_code', 'ref_code', 'lat', 'lng', 'gps_accuracy',
-  'visit_status', 'note', 'photo_drive_id', 'deleted_at', 'updated_at',
+  'visit_status', 'assignee', 'note', 'photo_drive_id', 'deleted_at', 'updated_at',
   'updated_by_device', 'last_idempotency_key'
 ];
+const PHOTO_DRIVE_ID_COL = HEADERS.indexOf('photo_drive_id');
 
 const IDEMP_HEADERS = ['idempotency_key', 'payload_hash', 'result_json', 'created_at'];
 
@@ -167,7 +168,7 @@ function handleSyncBatch(body) {
     const nextVersion = currentVersion + 1;
     // Preserve existing photo_drive_id when metadata sync doesn't send one.
     const mergedRec = Object.assign({}, rec, {
-      photo_drive_id: rec.photo_drive_id || currentVals[15] || ''
+      photo_drive_id: rec.photo_drive_id || currentVals[PHOTO_DRIVE_ID_COL] || ''
     });
     const updatedRow = toRow(mergedRec, nextVersion, nowIso, deviceId, key);
     sheet.getRange(existingRow, 1, 1, HEADERS.length).setValues([updatedRow]);
@@ -354,6 +355,10 @@ function ensureSheet(ss, name, headers) {
   if (!sh) {
     sh = ss.insertSheet(name);
     sh.appendRow(headers);
+  } else if (sh.getLastRow() <= 1) {
+    // Sheet has no data rows yet — refresh header row to match latest schema.
+    sh.clearContents();
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
   }
   return sh;
 }
@@ -411,7 +416,8 @@ function toRow(rec, version, nowIso, deviceId, key) {
     version,
     rec.house_no || '',
     rec.moo || '',
-    rec.road_or_soi || '',
+    rec.soi || '',
+    rec.road || '',
     rec.subdistrict || '',
     rec.district || '',
     rec.province || 'ขอนแก่น',
@@ -421,6 +427,7 @@ function toRow(rec, version, nowIso, deviceId, key) {
     rec.lng !== undefined && rec.lng !== null ? rec.lng : '',
     rec.gps_accuracy !== undefined && rec.gps_accuracy !== null ? rec.gps_accuracy : '',
     rec.visit_status || 'PENDING_VISIT',
+    rec.assignee || '',
     rec.note || '',
     rec.photo_drive_id || '',
     rec.deleted_at || '',
