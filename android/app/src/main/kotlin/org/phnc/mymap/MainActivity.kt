@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
         private const val VOICE_CHANNEL = "org.phnc.mymap/voice_search"
         private const val CAMERA_CHANNEL = "org.phnc.mymap/camera"
         private const val PDF_CHANNEL = "org.phnc.mymap/pdf_report"
+        private const val SCREEN_CHANNEL = "org.phnc.mymap/screen"
         private const val REQ_VOICE_SEARCH = 4102
         private const val REQ_CAMERA_CAPTURE = 4103
     }
@@ -111,6 +113,23 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SCREEN_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setKeepScreenOn") {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    runOnUiThread {
+                        if (enabled) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                    result.success(true)
+                } else {
+                    result.notImplemented()
+                }
+            }
     }
 
     private fun startCameraCapture(result: MethodChannel.Result) {

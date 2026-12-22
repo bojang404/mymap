@@ -2041,7 +2041,13 @@ class _MapScreenState extends State<MapScreen> {
 
     return Stack(
       children: [
-        MapLibreMap(
+        Listener(
+          onPointerMove: (_) {
+            if (_navController != null && _followNavCamera) {
+              setState(() => _followNavCamera = false);
+            }
+          },
+          child: MapLibreMap(
           key: ValueKey(
             '${activeStyle.pack.id}_${widget.packVersion}_sat${_satelliteMode}'
             '${_satelliteMode ? (widget.isOffline ? '_offline' : '_online') : ''}'
@@ -2093,6 +2099,36 @@ class _MapScreenState extends State<MapScreen> {
             _addPinAtCoords(coords);
           },
         ),
+        ),
+        if (_navController != null && !_followNavCamera)
+          Positioned(
+            left: 14,
+            bottom: 92,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF1565C0),
+                foregroundColor: Colors.white,
+                elevation: 5,
+              ),
+              onPressed: () {
+                setState(() => _followNavCamera = true);
+                final pos = _lastGpsPosition;
+                if (pos != null) {
+                  _controller?.animateCamera(
+                    CameraUpdate.newCameraPosition(
+                      CameraPosition(
+                        target: LatLng(pos.latitude, pos.longitude),
+                        zoom: 16.5,
+                        bearing: (_headingUpNav && pos.heading > 0) ? pos.heading : 0,
+                      ),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.my_location, size: 18),
+              label: const Text('กลับไปตามรถ'),
+            ),
+          ),
         // Top UI: either Live Turn-by-Turn Navigation Banner OR Floating Search Bar
         if (_navController != null)
           SafeArea(
@@ -2108,82 +2144,132 @@ class _MapScreenState extends State<MapScreen> {
                     borderRadius: BorderRadius.circular(16),
                     color: const Color(0xFF1B5E20),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      child: Row(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            _maneuverIcon(step),
-                            color: Colors.white,
-                            size: 36,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  nav.arrived
-                                      ? 'ถึงปลายทางแล้ว!'
-                                      : nav.isRerouting
-                                          ? 'กำลังคำนวณเส้นทางใหม่...'
-                                          : nav.formattedDistanceToNext,
-                                  style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                          Row(
+                            children: [
+                              Icon(
+                                _maneuverIcon(step),
+                                color: Colors.white,
+                                size: 36,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      nav.arrived
+                                          ? 'ถึงปลายทางแล้ว!'
+                                          : nav.isRerouting
+                                              ? 'กำลังคำนวณเส้นทางใหม่...'
+                                              : nav.formattedDistanceToNext,
+                                      style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                    Text(
+                                      step?.instructionTh ?? 'มุ่งหน้าสู่ $_activeRouteLabel',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                                            color: Colors.white.withValues(alpha: 0.92),
+                                          ),
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  step?.instructionTh ?? 'มุ่งหน้าสู่ $_activeRouteLabel',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
-                                        color: Colors.white.withValues(alpha: 0.92),
+                              ),
+                              IconButton(
+                                tooltip: 'สั่งงานด้วยเสียงระหว่างนำทาง',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _handleInNavVoiceCommand,
+                                icon: const Icon(Icons.mic, color: Colors.white),
+                              ),
+                              IconButton(
+                                tooltip: _headingUpNav
+                                    ? 'หมุนตามทิศขับรถ (แตะเพื่อล็อกทิศเหนือ)'
+                                    : 'ล็อกทิศเหนือ (แตะเพื่อหมุนตามทิศขับรถ)',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  setState(() => _headingUpNav = !_headingUpNav);
+                                  if (!_headingUpNav && _controller?.cameraPosition != null) {
+                                    final pos = _controller!.cameraPosition!;
+                                    _controller?.animateCamera(
+                                      CameraUpdate.newCameraPosition(
+                                        CameraPosition(
+                                          target: pos.target,
+                                          zoom: pos.zoom,
+                                          bearing: 0,
+                                        ),
                                       ),
+                                    );
+                                  }
+                                },
+                                icon: Icon(
+                                  _headingUpNav ? Icons.explore : Icons.north,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: nav.voiceEnabled ? 'ปิดเสียงนำทาง' : 'เปิดเสียงนำทาง',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: nav.toggleVoice,
+                                icon: Icon(
+                                  nav.voiceEnabled ? Icons.volume_up : Icons.volume_off,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!nav.arrived) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black26,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '${nav.speedKmh.round()} กม./ชม.',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${nav.formattedRemainingDistance} · ${nav.formattedRemainingDuration} (${nav.formattedArrivalTime})',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.9),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
-                          IconButton(
-                            tooltip: 'สั่งงานด้วยเสียงระหว่างนำทาง',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _handleInNavVoiceCommand,
-                            icon: const Icon(Icons.mic, color: Colors.white),
-                          ),
-                          IconButton(
-                            tooltip: _headingUpNav
-                                ? 'หมุนตามทิศขับรถ (แตะเพื่อล็อกทิศเหนือ)'
-                                : 'ล็อกทิศเหนือ (แตะเพื่อหมุนตามทิศขับรถ)',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              setState(() => _headingUpNav = !_headingUpNav);
-                              if (!_headingUpNav && _controller?.cameraPosition != null) {
-                                final pos = _controller!.cameraPosition!;
-                                _controller?.animateCamera(
-                                  CameraUpdate.newCameraPosition(
-                                    CameraPosition(
-                                      target: pos.target,
-                                      zoom: pos.zoom,
-                                      bearing: 0,
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                            icon: Icon(
-                              _headingUpNav ? Icons.explore : Icons.north,
-                              color: Colors.white,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: nav.voiceEnabled ? 'ปิดเสียงนำทาง' : 'เปิดเสียงนำทาง',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: nav.toggleVoice,
-                            icon: Icon(
-                              nav.voiceEnabled ? Icons.volume_up : Icons.volume_off,
-                              color: Colors.white,
-                            ),
-                          ),
+                            if (nav.nextStep != null && nav.nextStep!.maneuverType != 'arrive') ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'จากนั้น: ${nav.nextStep!.instructionTh}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.amber.shade200,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ],
                         ],
                       ),
                     ),

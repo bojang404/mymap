@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -47,10 +48,13 @@ class InAppNavController extends ChangeNotifier {
   final Set<String> _spokenKeys = {};
   StreamSubscription<Position>? _gpsSub;
 
+  static const MethodChannel _screenChannel = MethodChannel('org.phnc.mymap/screen');
+
   int _currentStepIndex = 0;
   double _distanceToNextManeuverMeters = 0;
   double _remainingDistanceKm = 0;
   int _remainingMinutes = 1;
+  double _speedKmh = 0;
   bool _voiceEnabled = true;
   bool _arrived = false;
   bool _started = false;
@@ -59,10 +63,22 @@ class InAppNavController extends ChangeNotifier {
   DateTime? _lastRerouteAt;
 
   bool get isRerouting => _rerouting;
+  double get speedKmh => _speedKmh;
 
   int get currentStepIndex => _currentStepIndex;
   RouteStep? get currentStep =>
       (_steps.isNotEmpty && _currentStepIndex < _steps.length) ? _steps[_currentStepIndex] : null;
+  RouteStep? get nextStep =>
+      (_steps.isNotEmpty && _currentStepIndex + 1 < _steps.length)
+          ? _steps[_currentStepIndex + 1]
+          : null;
+
+  String get formattedArrivalTime {
+    final eta = DateTime.now().add(Duration(minutes: _remainingMinutes));
+    final hh = eta.hour.toString().padLeft(2, '0');
+    final mm = eta.minute.toString().padLeft(2, '0');
+    return 'ถึง $hh:$mm น.';
+  }
   double get distanceToNextManeuverMeters => _distanceToNextManeuverMeters;
   double get remainingDistanceKm => _remainingDistanceKm;
   int get remainingMinutes => _remainingMinutes;
@@ -91,6 +107,7 @@ class InAppNavController extends ChangeNotifier {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    unawaited(_setKeepScreenOn(true));
 
     if (_tts != null) {
       try {
@@ -110,8 +127,17 @@ class InAppNavController extends ChangeNotifier {
         distanceFilter: 5,
       ),
     ).listen((pos) {
-      updatePosition(pos.latitude, pos.longitude, heading: pos.heading);
+      final kmh = pos.speed > 0.5 ? (pos.speed * 3.6).clamp(0.0, 220.0) : 0.0;
+      updatePosition(pos.latitude, pos.longitude, heading: pos.heading, speedKmh: kmh);
     });
+  }
+
+  Future<void> _setKeepScreenOn(bool enabled) async {
+    try {
+      await _screenChannel.invokeMethod<bool>('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {
+      // Ignore on unit-test / non-Android platforms.
+    }
   }
 
   void toggleVoice() {
@@ -169,7 +195,8 @@ class InAppNavController extends ChangeNotifier {
   }
 
   /// Pure state update driven by GPS stream (directly unit-testable).
-  void updatePosition(double lat, double lng, {double heading = 0}) {
+  void updatePosition(double lat, double lng, {double heading = 0, double? speedKmh}) {
+    if (speedKmh != null) _speedKmh = speedKmh;
     if (_arrived || _steps.isEmpty) return;
 
     final dest = _steps.last;
@@ -278,6 +305,7 @@ class InAppNavController extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_setKeepScreenOn(false));
     _gpsSub?.cancel();
     _tts?.stop();
     super.dispose();
