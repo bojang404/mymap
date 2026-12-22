@@ -1035,19 +1035,24 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _handleInNavVoiceCommand() async {
-    final res = await _voiceSearch.listen(
-      prompt: 'พูดคำสั่ง เช่น นำทางไป ปั๊มน้ำมัน ใกล้สุด, โหมดกลางคืน, ปักหมุดตรงนี้...',
-    );
-    if (!mounted) return;
-    if (res.errorMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.errorMessage!)),
+  Future<void> _handleInNavVoiceCommand({String? spokenOverride}) async {
+    String spoken;
+    if (spokenOverride != null && spokenOverride.trim().isNotEmpty) {
+      spoken = spokenOverride.trim();
+    } else {
+      final res = await _voiceSearch.listen(
+        prompt: 'พูดคำสั่ง เช่น นำทางไป ปั๊มใกล้สุด, อยู่ไหน, เหลืออีกกี่กิโล, เยี่ยมแล้ว...',
       );
-      return;
+      if (!mounted) return;
+      if (res.errorMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.errorMessage!)),
+        );
+        return;
+      }
+      if (!res.hasText) return;
+      spoken = res.text!;
     }
-    if (!res.hasText) return;
-    final spoken = res.text!;
     final action = SmartSearchHelper.parseVoiceControlAction(spoken);
     switch (action) {
       case VoiceControlAction.stopNavigation:
@@ -1085,6 +1090,83 @@ class _MapScreenState extends State<MapScreen> {
             : (_controller?.cameraPosition?.target ?? const LatLng(15.8167, 102.5989));
         unawaited(_voiceSearch.speakConfirmation('เปิดหน้าปักหมุดแล้ว'));
         await _addPinAtCoords(target);
+        return;
+      case VoiceControlAction.missionVisited:
+        if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) {
+          unawaited(_voiceSearch.speakConfirmation('ยังไม่ได้เปิดโหมดภารกิจประจำวัน'));
+          return;
+        }
+        unawaited(_voiceSearch.speakConfirmation('บันทึกเยี่ยมแล้ว กำลังไปหลังถัดไป'));
+        await _handleMissionCheckIn('VISITED');
+        return;
+      case VoiceControlAction.missionNotHome:
+        if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) {
+          unawaited(_voiceSearch.speakConfirmation('ยังไม่ได้เปิดโหมดภารกิจประจำวัน'));
+          return;
+        }
+        unawaited(_voiceSearch.speakConfirmation('บันทึกไม่พบตัว กำลังไปหลังถัดไป'));
+        await _handleMissionCheckIn('NOT_HOME');
+        return;
+      case VoiceControlAction.missionNext:
+        if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) {
+          unawaited(_voiceSearch.speakConfirmation('ยังไม่ได้เปิดโหมดภารกิจประจำวัน'));
+          return;
+        }
+        unawaited(_voiceSearch.speakConfirmation('กำลังไปหลังถัดไป'));
+        await _advanceMissionStop();
+        return;
+      case VoiceControlAction.whereAmI:
+        final pos = _lastGpsPosition ?? await _getCurrentPosition();
+        if (!mounted) return;
+        if (pos == null) {
+          unawaited(_voiceSearch.speakConfirmation('ไม่สามารถจับตำแหน่ง GPS ได้'));
+          return;
+        }
+        final guess = await widget.db.findNearestVillageAddress(pos.latitude, pos.longitude);
+        if (!mounted) return;
+        final msg = guess != null
+            ? 'ขณะนี้อยู่ใกล้ ${[
+                if (guess.villageName.isNotEmpty) guess.villageName,
+                if (guess.moo.isNotEmpty) 'หมู่ ${guess.moo}',
+                if (guess.subdistrict.isNotEmpty) 'ตำบล${guess.subdistrict}',
+                if (guess.district.isNotEmpty) 'อำเภอ${guess.district}',
+              ].join(' ')}'
+            : 'พิกัดปัจจุบัน ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}';
+        unawaited(_voiceSearch.speakConfirmation(msg));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        return;
+      case VoiceControlAction.remainingEta:
+        if (_navController != null) {
+          final msg =
+              'เหลือระยะทาง ${_navController!.formattedRemainingDistance} ใช้เวลาประมาณ ${_navController!.formattedRemainingDuration}';
+          unawaited(_voiceSearch.speakConfirmation(msg));
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        } else if (_activeRoute != null) {
+          final msg =
+              'ระยะทางทั้งหมด ${_activeRoute!.formattedDistance} ใช้เวลาประมาณ ${_activeRoute!.formattedDuration}';
+          unawaited(_voiceSearch.speakConfirmation(msg));
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        } else {
+          unawaited(_voiceSearch.speakConfirmation('ยังไม่ได้เริ่มการนำทาง'));
+        }
+        return;
+      case VoiceControlAction.startTripLog:
+        if (!_tripLogService.isRecording) {
+          await _toggleTripRecording();
+        }
+        unawaited(_voiceSearch.speakConfirmation('เริ่มบันทึกเส้นทางแล้ว'));
+        return;
+      case VoiceControlAction.stopTripLog:
+        if (_tripLogService.isRecording) {
+          await _toggleTripRecording();
+          unawaited(_voiceSearch.speakConfirmation('หยุดและบันทึกเส้นทางเรียบร้อยแล้ว'));
+        } else {
+          unawaited(_voiceSearch.speakConfirmation('ยังไม่ได้เริ่มบันทึกเส้นทาง'));
+        }
+        return;
+      case VoiceControlAction.goToMyLocation:
+        unawaited(_voiceSearch.speakConfirmation('เลื่อนไปยังตำแหน่งปัจจุบันแล้ว'));
+        await _goToMyLocation();
         return;
       case VoiceControlAction.none:
         // Allow navigating to saved house pins, villages/tambons, or nearest POIs by voice!
@@ -2615,13 +2697,16 @@ class _MapScreenState extends State<MapScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    FloatingActionButton.small(
-                      heroTag: 'voice_command_fab',
-                      tooltip: 'สั่งงาน / นำทางด้วยเสียง',
-                      onPressed: widget.onVoiceSearch ?? _handleInNavVoiceCommand,
-                      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-                      child: const Icon(Icons.mic),
+                    GestureDetector(
+                      onLongPress: _showVoiceCommandsHelpSheet,
+                      child: FloatingActionButton.small(
+                        heroTag: 'voice_command_fab',
+                        tooltip: 'สั่งงาน / นำทางด้วยเสียง (กดค้างเพื่อดูคำสั่งทั้งหมด)',
+                        onPressed: _handleInNavVoiceCommand,
+                        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                        foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                        child: const Icon(Icons.mic),
+                      ),
                     ),
                     const SizedBox(height: 10),
                     FloatingActionButton(
@@ -2842,6 +2927,105 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showVoiceCommandsHelpSheet() async {
+    const groups = <(String, List<String>)>[
+      (
+        'นำทางด้วยเสียง',
+        [
+          'นำทางไป ปั๊มน้ำมัน ใกล้สุด',
+          'พาไป ร้านอาหาร ใกล้ฉัน',
+          'นำทางไป ตำบลโสกนกเต็น หมู่ 2',
+          'หยุดนำทาง',
+        ],
+      ),
+      (
+        'ถามข้อมูลระหว่างขับรถ',
+        [
+          'อยู่ไหน',
+          'เหลืออีกกี่กิโล',
+          'ตำแหน่งของฉัน',
+        ],
+      ),
+      (
+        'โหมดภารกิจและบันทึกเส้นทาง',
+        [
+          'เยี่ยมแล้ว',
+          'ไม่พบตัว',
+          'ไปหลังถัดไป',
+          'เริ่มบันทึกเส้นทาง',
+          'หยุดบันทึกเส้นทาง',
+        ],
+      ),
+      (
+        'ควบคุมแผนที่และเสียง',
+        [
+          'โหมดกลางคืน',
+          'โหมดปกติ',
+          'โหมดดาวเทียม',
+          'ปักหมุดตรงนี้',
+          'ปิดเสียง',
+          'เปิดเสียง',
+        ],
+      ),
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.mic, color: Colors.teal),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'คำสั่งเสียงแฮนด์ฟรีทั้งหมด (แตะเพื่อลองใช้งาน)',
+                        style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                for (final g in groups) ...[
+                  Text(g.$1, style: Theme.of(ctx).textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: g.$2
+                        .map(
+                          (cmd) => ActionChip(
+                            label: Text('"$cmd"', style: const TextStyle(fontSize: 12.5)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              _handleInNavVoiceCommand(spokenOverride: cmd);
+                            },
+                          ),
+                        )
+                        .toList(growable: false),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

@@ -38,5 +38,40 @@ void main() {
       expect(groups[1], contains('ม.2'));
       expect(groups[2], contains('โสกนกเต็น'));
     });
+
+    test('parses hands-free mission, location, ETA, and trip log voice actions', () {
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('เยี่ยมแล้ว'),
+        VoiceControlAction.missionVisited,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('ไม่พบตัว'),
+        VoiceControlAction.missionNotHome,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('ไปหลังถัดไป'),
+        VoiceControlAction.missionNext,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('ตอนนี้อยู่ไหน'),
+        VoiceControlAction.whereAmI,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('เหลืออีกกี่กิโล'),
+        VoiceControlAction.remainingEta,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('เริ่มบันทึกเส้นทาง'),
+        VoiceControlAction.startTripLog,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('หยุดบันทึกเส้นทาง'),
+        VoiceControlAction.stopTripLog,
+      );
+      expect(
+        SmartSearchHelper.parseVoiceControlAction('ตำแหน่งของฉัน'),
+        VoiceControlAction.goToMyLocation,
+      );
+    });
   });
 }

@@ -9,6 +9,14 @@ enum VoiceControlAction {
   normalMode,
   satelliteMode,
   pinHere,
+  missionVisited,
+  missionNotHome,
+  missionNext,
+  whereAmI,
+  remainingEta,
+  startTripLog,
+  stopTripLog,
+  goToMyLocation,
 }
 
 /// Thai-aware query understanding for offline & hybrid map search:
@@ -122,6 +130,44 @@ class SmartSearchHelper {
     }
     if (t.contains('ปักหมุดตรงนี้') || t.contains('ปักหมุดที่นี่') || t.contains('ปักหมุดปัจจุบัน')) {
       return VoiceControlAction.pinHere;
+    }
+    if (t.contains('เยี่ยมแล้ว') || t.contains('เช็กอินเยี่ยม') || t.contains('บันทึกเยี่ยม')) {
+      return VoiceControlAction.missionVisited;
+    }
+    if (t.contains('ไม่พบตัว') || t.contains('ไม่อยู่บ้าน') || t.contains('ไม่พบผู้พัก')) {
+      return VoiceControlAction.missionNotHome;
+    }
+    if (t.contains('หลังถัดไป') || t.contains('ข้ามหลังนี้') || t.contains('จุดถัดไป')) {
+      return VoiceControlAction.missionNext;
+    }
+    if (t.contains('อยู่ไหน') ||
+        t.contains('อยู่ที่ไหน') ||
+        t.contains('ที่นี่ที่ไหน') ||
+        t.contains('ตอนนี้ถึงไหน') ||
+        t.contains('อยู่ตำบลอะไร')) {
+      return VoiceControlAction.whereAmI;
+    }
+    if (t.contains('เหลืออีกกี่') ||
+        t.contains('อีกกี่กิโล') ||
+        t.contains('อีกกี่นาที') ||
+        t.contains('เหลือระยะทาง') ||
+        t.contains('ใกล้ถึงหรือยัง')) {
+      return VoiceControlAction.remainingEta;
+    }
+    if (t.contains('หยุดบันทึกเส้นทาง') ||
+        t.contains('หยุดบันทึกทาง') ||
+        t.contains('เลิกบันทึกเส้นทาง')) {
+      return VoiceControlAction.stopTripLog;
+    }
+    if (t.contains('เริ่มบันทึกเส้นทาง') ||
+        t.contains('เริ่มบันทึกทาง') ||
+        t.contains('บันทึกเส้นทาง')) {
+      return VoiceControlAction.startTripLog;
+    }
+    if (t.contains('ตำแหน่งของฉัน') ||
+        t.contains('ตำแหน่งปัจจุบัน') ||
+        t.contains('กลับไปตำแหน่ง')) {
+      return VoiceControlAction.goToMyLocation;
     }
     return VoiceControlAction.none;
   }
