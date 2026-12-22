@@ -707,15 +707,15 @@ class CourtDispatchImportService {
 
       final stopLabel = [
         e.displayTitle,
-        if (e.recipientName.isNotEmpty && e.recipientName != '-') e.recipientName,
-      ].join(' · ');
+        if (e.subdistrict.isNotEmpty) 'ต.${e.subdistrict}',
+      ].join(' ');
 
       stops.add(
         MissionStop(
           id: pinId != null ? 'pin_$pinId' : e.id,
           kind: pinId != null ? MissionStopKind.housePin : MissionStopKind.waypoint,
           label: stopLabel,
-          subtitle: '${e.blackCaseNo}${e.subdistrict.isNotEmpty ? ' · ต.${e.subdistrict}' : ''}',
+          subtitle: '${e.blackCaseNo}${e.docType.isNotEmpty ? ' · ${e.docType}' : ''}',
           lat: e.lat!,
           lng: e.lng!,
           pinId: pinId,
@@ -723,6 +723,10 @@ class CourtDispatchImportService {
           moo: e.moo,
           subdistrict: e.subdistrict,
           category: pinId != null ? 'house' : 'dispatch',
+          recipientName: e.recipientName,
+          recipientRole: e.recipientRole,
+          caseNo: e.blackCaseNo,
+          docType: e.docType,
         ),
       );
     }

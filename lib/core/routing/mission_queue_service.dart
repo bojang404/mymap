@@ -18,6 +18,10 @@ class MissionStop {
     this.moo = '',
     this.subdistrict = '',
     this.category,
+    this.recipientName = '',
+    this.recipientRole = '',
+    this.caseNo = '',
+    this.docType = '',
   });
 
   final String id;
@@ -31,8 +35,41 @@ class MissionStop {
   final String moo;
   final String subdistrict;
   final String? category;
+  final String recipientName;
+  final String recipientRole;
+  final String caseNo;
+  final String docType;
 
   bool get isHousePin => kind == MissionStopKind.housePin && pinId != null;
+
+  /// Compact 2nd-line summary for the map mission card:
+  /// `👤 นายสมชาย (จำเลยที่ 1) · 📄 ผบE123/2569 · หมายเรียกและสำเนาคำฟ้อง`
+  String get dispatchSummaryLine {
+    final parts = <String>[
+      if (recipientName.trim().isNotEmpty && recipientName.trim() != '-')
+        '👤 ${recipientName.trim()}${recipientRole.trim().isNotEmpty ? ' (${recipientRole.trim()})' : ''}',
+      if (caseNo.trim().isNotEmpty) '📄 ${caseNo.trim()}',
+      if (docType.trim().isNotEmpty) docType.trim(),
+    ];
+    return parts.join(' · ');
+  }
+
+  /// Formatted Thai message ready to share into a LINE group.
+  String buildLineShareText({String? statusLabel}) {
+    final mapUrl =
+        'https://www.google.com/maps/search/?api=1&query=${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}';
+    final lines = <String>[
+      '📍 $label',
+      if (recipientName.trim().isNotEmpty && recipientName.trim() != '-')
+        '👤 ผู้รับ: ${recipientName.trim()}${recipientRole.trim().isNotEmpty ? ' (${recipientRole.trim()})' : ''}',
+      if (caseNo.trim().isNotEmpty) '📄 เลขคดี: ${caseNo.trim()}',
+      if (docType.trim().isNotEmpty) '📑 เอกสาร: ${docType.trim()}',
+      if (statusLabel != null && statusLabel.isNotEmpty) '✅ สถานะ: $statusLabel',
+      '🧭 พิกัด: ${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}',
+      mapUrl,
+    ];
+    return lines.join('\n');
+  }
 
   factory MissionStop.fromHousePin(HousePin pin) {
     final addr = [
@@ -44,6 +81,7 @@ class MissionStop {
       if (pin.district.isNotEmpty) 'อ.${pin.district}',
       if (pin.note.isNotEmpty) pin.note,
     ].join(' • ');
+    final inferredDoc = pin.note.contains('|') ? pin.note.split('|').first.trim() : '';
     return MissionStop(
       id: 'pin_${pin.id}',
       kind: MissionStopKind.housePin,
@@ -55,6 +93,10 @@ class MissionStop {
       houseNo: pin.houseNo,
       moo: pin.moo,
       subdistrict: pin.subdistrict,
+      recipientName: pin.recipientName,
+      recipientRole: pin.recipientRole,
+      caseNo: pin.refCode ?? '',
+      docType: inferredDoc,
     );
   }
 
@@ -93,6 +135,10 @@ class MissionStop {
         if (moo.isNotEmpty) 'moo': moo,
         if (subdistrict.isNotEmpty) 'subdistrict': subdistrict,
         if (category != null) 'category': category,
+        if (recipientName.isNotEmpty) 'recipientName': recipientName,
+        if (recipientRole.isNotEmpty) 'recipientRole': recipientRole,
+        if (caseNo.isNotEmpty) 'caseNo': caseNo,
+        if (docType.isNotEmpty) 'docType': docType,
       };
 
   static MissionStop? fromJson(dynamic raw) {
@@ -118,6 +164,10 @@ class MissionStop {
       moo: raw['moo']?.toString() ?? '',
       subdistrict: raw['subdistrict']?.toString() ?? '',
       category: raw['category']?.toString(),
+      recipientName: raw['recipientName']?.toString() ?? '',
+      recipientRole: raw['recipientRole']?.toString() ?? '',
+      caseNo: raw['caseNo']?.toString() ?? '',
+      docType: raw['docType']?.toString() ?? '',
     );
   }
 }

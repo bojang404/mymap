@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/config/app_preferences.dart';
@@ -1221,6 +1222,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       moo: stop.moo,
       subdistrict: stop.subdistrict,
       category: stop.category,
+      recipientName: stop.recipientName,
+      recipientRole: stop.recipientRole,
+      caseNo: stop.caseNo,
+      docType: stop.docType,
     );
     setState(() {
       _missionQueue = List<MissionStop>.from(_missionQueue)..[_missionIndex] = updatedStop;
@@ -3551,11 +3556,131 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _shareMissionStopToLine(MissionStop stop) async {
+    HousePin? pin;
+    if (stop.pinId != null) {
+      pin = await widget.db.getPinById(stop.pinId!);
+    }
+    if (!mounted) return;
+    final statusLabel = switch (pin?.visitStatus) {
+      'VISITED' => 'เยี่ยมแล้ว',
+      'NOT_FOUND' => 'ไม่พบผู้พัก',
+      'PENDING_VISIT' => 'รอเยี่ยม',
+      _ => null,
+    };
+    final shareText = stop.buildLineShareText(statusLabel: statusLabel);
+    final existingPhoto = (pin?.photoPath != null &&
+            pin!.photoPath!.isNotEmpty &&
+            File(pin.photoPath!).existsSync())
+        ? pin.photoPath!
+        : null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'แชร์ภารกิจเข้ากลุ่ม LINE',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                stop.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFF00B900),
+                  child: Icon(Icons.chat_outlined, color: Colors.white, size: 20),
+                ),
+                title: const Text('แชร์เป็นข้อความ + ลิงก์พิกัด'),
+                subtitle: const Text('ชื่อผู้รับ, เลขคดี, เอกสาร, พิกัด และลิงก์ Google Maps'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await Share.share(shareText);
+                },
+              ),
+              const Divider(height: 1),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: Colors.teal.shade700,
+                  child: const Icon(Icons.photo_camera_outlined, color: Colors.white, size: 20),
+                ),
+                title: Text(
+                  existingPhoto != null
+                      ? 'แชร์ภาพถ่ายหน้าบ้าน + ข้อความ'
+                      : 'ถ่ายรูปหน้าบ้าน (ลายน้ำ) แล้วแชร์ทันที',
+                ),
+                subtitle: Text(
+                  existingPhoto != null
+                      ? 'ส่งรูปที่ถ่ายไว้พร้อมรายละเอียดเข้ากลุ่ม LINE'
+                      : 'เปิดกล้องประทับลายน้ำวัน-พิกัด-บ้านเลขที่แล้วส่งต่อ',
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  String? photoToShare = existingPhoto;
+                  if (photoToShare == null) {
+                    final shot = await _photoService.takePhoto();
+                    if (shot == null) return;
+                    if (AppPreferences.photoWatermarkEnabled) {
+                      final lines = CameraPhotoService.formatWatermarkLines(
+                        houseNo: stop.houseNo.isNotEmpty ? stop.houseNo : stop.label,
+                        moo: stop.moo,
+                        subdistrict: stop.subdistrict,
+                        lat: shot.lat ?? stop.lat,
+                        lng: shot.lng ?? stop.lng,
+                      );
+                      await _photoService.stampWatermark(shot.savedPath, lines);
+                    }
+                    photoToShare = shot.savedPath;
+                    if (stop.pinId != null) {
+                      await (widget.db.update(widget.db.housePins)
+                            ..where((t) => t.id.equals(stop.pinId!)))
+                          .write(
+                        HousePinsCompanion(
+                          photoPath: Value(photoToShare),
+                          syncStatus: const Value('PENDING'),
+                          updatedAt: Value(DateTime.now().toUtc()),
+                        ),
+                      );
+                    }
+                  }
+                  await Share.shareXFiles([XFile(photoToShare)], text: shareText);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDailyMissionCard(MissionStop stop) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = stop.isHousePin
+        ? (isDark ? scheme.primaryContainer : Colors.teal.shade50)
+        : (isDark ? scheme.tertiaryContainer : Colors.orange.shade50);
+    final titleColor = stop.isHousePin
+        ? (isDark ? scheme.onPrimaryContainer : Colors.teal.shade900)
+        : (isDark ? scheme.onTertiaryContainer : Colors.deepOrange.shade900);
+    final detailLine = stop.dispatchSummaryLine;
+
     return Material(
       elevation: 4,
       borderRadius: BorderRadius.circular(14),
-      color: stop.isHousePin ? Colors.teal.shade50 : Colors.orange.shade50,
+      color: cardBg,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         child: Column(
@@ -3567,7 +3692,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 Icon(
                   stop.isHousePin ? Icons.assignment_turned_in_outlined : Icons.local_gas_station,
                   size: 18,
-                  color: stop.isHousePin ? Colors.teal.shade800 : Colors.deepOrange.shade800,
+                  color: titleColor,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -3578,7 +3703,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 13,
-                      color: stop.isHousePin ? Colors.teal.shade900 : Colors.deepOrange.shade900,
+                      color: titleColor,
                     ),
                   ),
                 ),
@@ -3596,7 +3721,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
-                  icon: Icon(Icons.close, size: 18, color: Colors.teal.shade900),
+                  icon: Icon(Icons.close, size: 18, color: titleColor),
                   onPressed: () {
                     setState(() {
                       _missionQueue = const [];
@@ -3607,6 +3732,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            if (detailLine.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                detailLine,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: titleColor.withValues(alpha: 0.9),
+                ),
+              ),
+            ],
             const SizedBox(height: 6),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -3707,6 +3845,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     },
                     icon: const Icon(Icons.map_outlined, size: 15),
                     label: const Text('Maps', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _shareMissionStopToLine(stop),
+                    icon: const Icon(Icons.share_outlined, size: 15),
+                    label: const Text('แชร์ LINE', style: TextStyle(fontSize: 12)),
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
