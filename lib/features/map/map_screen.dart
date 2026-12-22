@@ -536,10 +536,37 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  Future<void> _addStopToMissionQueue(MissionStop stop) async {
+    setState(() {
+      if (_missionQueue.isEmpty) {
+        _missionQueue = [stop];
+        _missionIndex = 0;
+        _missionVisitedCount = 0;
+        _missionNotHomeCount = 0;
+        _missionWaypointsDoneCount = 0;
+      } else {
+        final insertAt = (_missionIndex + 1).clamp(0, _missionQueue.length);
+        _missionQueue = [..._missionQueue]..insert(insertAt, stop);
+      }
+      _activeMultiStops = _missionQueue
+          .sublist(_missionIndex)
+          .map((s) => (s.lat, s.lng))
+          .toList();
+    });
+    unawaited(_persistMissionQueue());
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('เพิ่ม "${stop.label}" เข้าคิวภารกิจแล้ว (${_missionQueue.length} จุด)')),
+      );
+    }
+  }
+
   Future<void> _showLandmarkBottomSheet(String landmarkId) async {
     final lm = await widget.db.getLandmarkById(landmarkId);
     if (lm == null || !mounted) return;
     final catLabel = switch (lm.placeType) {
+      'moo_village' => 'หมู่บ้าน',
+      'community' => 'ชุมชนเขตเทศบาล',
       'justice' => 'หน่วยงานยุติธรรม / ศาล / อัยการ / เรือนจำ',
       'government' => 'สถานที่ราชการ',
       'temple' => 'วัด / ศาสนสถาน',
@@ -575,6 +602,21 @@ class _MapScreenState extends State<MapScreen> {
                 'พิกัด: ${lm.lat.toStringAsFixed(6)}, ${lm.lng.toStringAsFixed(6)}',
                 style: Theme.of(ctx).textTheme.bodySmall,
               ),
+              if (_lastGpsPosition != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'ระยะทางจากคุณ: ${_routeService.estimateOffline(
+                    fromLat: _lastGpsPosition!.latitude,
+                    fromLng: _lastGpsPosition!.longitude,
+                    toLat: lm.lat,
+                    toLng: lm.lng,
+                  ).badgeText}',
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(ctx).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -607,33 +649,51 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _sheetQuickAction(
-                    icon: Icons.alt_route,
-                    label: 'ดูเส้นทาง',
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      _showRouteTo(toLat: lm.lat, toLng: lm.lng, label: lm.name);
-                    },
-                  ),
-                  _sheetQuickAction(
-                    icon: Icons.share_outlined,
-                    label: 'แชร์ LINE',
-                    onTap: () => _mapsIo.shareLocationLink(
-                      lat: lm.lat,
-                      lng: lm.lng,
-                      title: lm.name,
-                      note: catLabel,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _sheetQuickAction(
+                      icon: Icons.add_road,
+                      label: '+ แวะในคิว',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _addStopToMissionQueue(MissionStop.fromLandmark(lm));
+                      },
                     ),
-                  ),
-                  _sheetQuickAction(
-                    icon: Icons.copy,
-                    label: 'คัดลอกพิกัด',
-                    onTap: () => _copyCoords(lm.lat, lm.lng),
-                  ),
-                ],
+                    _sheetQuickAction(
+                      icon: Icons.add_location_alt_outlined,
+                      label: 'ปักหมุดที่นี่',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _addPinAtCoords(LatLng(lm.lat, lm.lng));
+                      },
+                    ),
+                    _sheetQuickAction(
+                      icon: Icons.alt_route,
+                      label: 'ดูเส้นทาง',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _showRouteTo(toLat: lm.lat, toLng: lm.lng, label: lm.name);
+                      },
+                    ),
+                    _sheetQuickAction(
+                      icon: Icons.share_outlined,
+                      label: 'แชร์ LINE',
+                      onTap: () => _mapsIo.shareLocationLink(
+                        lat: lm.lat,
+                        lng: lm.lng,
+                        title: lm.name,
+                        note: catLabel,
+                      ),
+                    ),
+                    _sheetQuickAction(
+                      icon: Icons.copy,
+                      label: 'คัดลอกพิกัด',
+                      onTap: () => _copyCoords(lm.lat, lm.lng),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -2098,30 +2158,55 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  if (pin.visitStatus != 'VISITED')
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (pin.visitStatus != 'VISITED')
+                      _sheetQuickAction(
+                        icon: Icons.check_circle_outline,
+                        label: 'เยี่ยมแล้ว',
+                        onTap: () async {
+                          final now = DateTime.now().toUtc();
+                          await widget.db.insertVisitLog(
+                            VisitLogsCompanion.insert(
+                              id: const Uuid().v4(),
+                              pinId: pin.id,
+                              visitStatus: const Value('VISITED'),
+                              note: const Value('เช็กอินด่วนจากแผนที่'),
+                              assignee: Value(AppPreferences.defaultAssignee),
+                              visitedAt: now,
+                            ),
+                          );
+                          await (widget.db.update(widget.db.housePins)
+                                ..where((t) => t.id.equals(pin.id)))
+                              .write(
+                            HousePinsCompanion(
+                              visitStatus: const Value('VISITED'),
+                              syncStatus: const Value('PENDING'),
+                              updatedAt: Value(now),
+                            ),
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          await _loader?.refreshNow();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('บันทึกเยี่ยมแล้ว: บ้านเลขที่ ${pin.houseNo}')),
+                            );
+                          }
+                        },
+                      ),
                     _sheetQuickAction(
-                      icon: Icons.check_circle_outline,
-                      label: 'เยี่ยมแล้ว',
-                      onTap: () async {
-                        await (widget.db.update(widget.db.housePins)
-                              ..where((t) => t.id.equals(pin.id)))
-                            .write(
-                          HousePinsCompanion(
-                            visitStatus: const Value('VISITED'),
-                            syncStatus: const Value('PENDING'),
-                            updatedAt: Value(DateTime.now().toUtc()),
-                          ),
-                        );
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        await _loader?.refreshNow();
+                      icon: Icons.add_road,
+                      label: '+ แวะในคิว',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _addStopToMissionQueue(MissionStop.fromHousePin(pin));
                       },
                     ),
-                  _sheetQuickAction(
-                    icon: Icons.open_with,
-                    label: 'ย้ายจุด',
+                    _sheetQuickAction(
+                      icon: Icons.open_with,
+                      label: 'ย้ายจุด',
                     onTap: () {
                       Navigator.of(ctx).pop();
                       _enterCrosshairMode(movePin: pin);
@@ -2155,6 +2240,7 @@ class _MapScreenState extends State<MapScreen> {
                     onTap: () => _copyCoords(pin.lat, pin.lng),
                   ),
                 ],
+                ),
               ),
             ],
           ),
