@@ -32,6 +32,38 @@ class PoiPackSpec {
   final String pointCountLabel;
 }
 
+class RoadGraphPackSpec {
+  const RoadGraphPackSpec({
+    required this.id,
+    required this.fileName,
+    required this.titleTh,
+    required this.descriptionTh,
+    required this.installedSuffix,
+  });
+
+  final String id;
+  final String fileName;
+  final String titleTh;
+  final String descriptionTh;
+  final String installedSuffix;
+}
+
+class BoundaryPackSpec {
+  const BoundaryPackSpec({
+    required this.id,
+    required this.gzFileName,
+    required this.plainFileName,
+    required this.titleTh,
+    required this.descriptionTh,
+  });
+
+  final String id;
+  final String gzFileName;
+  final String plainFileName;
+  final String titleTh;
+  final String descriptionTh;
+}
+
 class MapPackSpec {
   const MapPackSpec({
     required this.id,
@@ -154,6 +186,110 @@ class MapPackManager {
   static const String provinceRoadGraphFileName = 'kk_province_roads.json.gz';
   static const String isanRoadGraphFileName = 'th_northeast_roads.json.gz';
   static const String isanPoisPackFileName = 'th_northeast_pois.json.gz';
+
+  static const List<RoadGraphPackSpec> roadGraphPackCatalog = [
+    RoadGraphPackSpec(
+      id: 'roads_kk_province',
+      fileName: 'kk_province_roads.json.gz',
+      titleTh: 'กราฟถนนทั้ง จ.ขอนแก่น (26 อำเภอ)',
+      descriptionTh: 'นำทางออฟไลน์ครบทุกถนน/ซอยทั้งจังหวัดขอนแก่น (~5.8 MB)',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ทั้ง 26 อำเภอ จ.ขอนแก่นแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_northeast',
+      fileName: 'th_northeast_roads.json.gz',
+      titleTh: 'กราฟถนนภาคอีสาน (20 จังหวัด)',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองครบ 20 จังหวัดภาคอีสาน (~4.3 MB)',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคอีสานแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_north',
+      fileName: 'th_north_roads.json.gz',
+      titleTh: 'กราฟถนนภาคเหนือ',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองครอบคลุมภาคเหนือ',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคเหนือแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_central',
+      fileName: 'th_central_roads.json.gz',
+      titleTh: 'กราฟถนนภาคกลาง & กทม.',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองภาคกลางและปริมณฑล',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคกลางแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_east',
+      fileName: 'th_east_roads.json.gz',
+      titleTh: 'กราฟถนนภาคตะวันออก',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองภาคตะวันออก',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคตะวันออกแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_west',
+      fileName: 'th_west_roads.json.gz',
+      titleTh: 'กราฟถนนภาคตะวันตก',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองภาคตะวันตก',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคตะวันตกแล้ว',
+    ),
+    RoadGraphPackSpec(
+      id: 'roads_th_south',
+      fileName: 'th_south_roads.json.gz',
+      titleTh: 'กราฟถนนภาคใต้',
+      descriptionTh: 'นำทางออฟไลน์ทางหลวงหลัก–รองครอบคลุมภาคใต้',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ภาคใต้แล้ว',
+    ),
+  ];
+
+  static const List<BoundaryPackSpec> boundaryPackCatalog = [
+    BoundaryPackSpec(
+      id: 'bnd_kk_province',
+      gzFileName: 'kk_admin_boundaries.geojson.gz',
+      plainFileName: 'kk_admin_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขต จ.ขอนแก่น (26 อำเภอ / 199 ตำบล)',
+      descriptionTh: 'แสดงเส้นแบ่งเขตอำเภอและตำบล จ.ขอนแก่น (~0.2 MB)',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_northeast',
+      gzFileName: 'th_northeast_boundaries.geojson.gz',
+      plainFileName: 'th_northeast_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคอีสาน (20 จังหวัด)',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอและตำบลครบทุกจังหวัดภาคอีสาน',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_north',
+      gzFileName: 'th_north_boundaries.geojson.gz',
+      plainFileName: 'th_north_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคเหนือ',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอและตำบลครบทุกจังหวัดภาคเหนือ',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_central',
+      gzFileName: 'th_central_boundaries.geojson.gz',
+      plainFileName: 'th_central_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคกลาง & กทม.',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอ/เขต และตำบล/แขวง ภาคกลางและ กทม.',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_east',
+      gzFileName: 'th_east_boundaries.geojson.gz',
+      plainFileName: 'th_east_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคตะวันออก',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอและตำบลครบทุกจังหวัดภาคตะวันออก',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_west',
+      gzFileName: 'th_west_boundaries.geojson.gz',
+      plainFileName: 'th_west_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคตะวันตก',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอและตำบลครบทุกจังหวัดภาคตะวันตก',
+    ),
+    BoundaryPackSpec(
+      id: 'bnd_th_south',
+      gzFileName: 'th_south_boundaries.geojson.gz',
+      plainFileName: 'th_south_boundaries.geojson',
+      titleTh: 'เส้นแบ่งเขตภาคใต้',
+      descriptionTh: 'เส้นแบ่งเขตอำเภอและตำบลครบทุกจังหวัดภาคใต้',
+    ),
+  ];
   static const List<PoiPackSpec> poiPackCatalog = [
     PoiPackSpec(
       id: 'poi_th_all',
@@ -523,6 +659,64 @@ class MapPackManager {
   Future<void> deleteIsanPoisPack() =>
       deletePoiPack(poiPackCatalog.firstWhere((e) => e.id == 'poi_th_northeast'));
 
+  Future<Map<String, ({bool installed, int sizeBytes})>> getAllRoadGraphPackStatuses() async {
+    final result = <String, ({bool installed, int sizeBytes})>{};
+    for (final spec in roadGraphPackCatalog) {
+      result[spec.id] = await getAddonFileStatus(spec.fileName);
+    }
+    return result;
+  }
+
+  Future<File> downloadRoadGraphPack(
+    RoadGraphPackSpec spec, {
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        spec.fileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteRoadGraphPack(RoadGraphPackSpec spec) => deleteAddonFile(spec.fileName);
+
+  Future<Map<String, ({bool installed, int sizeBytes})>> getAllBoundaryPackStatuses() async {
+    final result = <String, ({bool installed, int sizeBytes})>{};
+    for (final spec in boundaryPackCatalog) {
+      result[spec.id] = await getAddonFileStatus(spec.plainFileName);
+    }
+    return result;
+  }
+
+  Future<File> downloadBoundaryPack(
+    BoundaryPackSpec spec, {
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final gzFile = await downloadAddonFile(
+      spec.gzFileName,
+      baseUrl: baseUrl,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    final dir = await getPacksDirectory();
+    final plainFile = File(p.join(dir.path, spec.plainFileName));
+    final decoded = gzip.decode(await gzFile.readAsBytes());
+    await plainFile.writeAsBytes(decoded, flush: true);
+    try {
+      await gzFile.delete();
+    } catch (_) {}
+    return plainFile;
+  }
+
+  Future<void> deleteBoundaryPack(BoundaryPackSpec spec) async {
+    await deleteAddonFile(spec.plainFileName);
+    await deleteAddonFile(spec.gzFileName);
+  }
+
   Future<({bool installed, int sizeBytes})> getBoundariesPackStatus() =>
       getAddonFileStatus(kkBoundariesPlainFileName);
 
@@ -777,43 +971,50 @@ class MapPackManager {
         styleJson['layers'] = layers;
       }
 
-      // Optional Pack 3: Khon Kaen Amphoe & Tambon administrative boundary overlay
-      final boundariesFile = File(p.join(dir.path, kkBoundariesPlainFileName));
-      if (await boundariesFile.exists() && await boundariesFile.length() > 500) {
-        sources['kk_boundaries'] = {
-          'type': 'geojson',
-          'data': 'file://${boundariesFile.path}',
-        };
-        final layers = ((styleJson['layers'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-        layers.addAll([
-          {
-            'id': 'kk-tambon-line',
-            'type': 'line',
-            'source': 'kk_boundaries',
-            'filter': ['==', ['get', 'level'], 'tambon'],
-            'minzoom': 10.5,
-            'paint': {
-              'line-color': (satelliteMode || darkMode) ? '#f48fb1' : '#7b1fa2',
-              'line-width': 1.3,
-              'line-dasharray': [3, 2],
-              'line-opacity': 0.85,
+      // Optional Amphoe & Tambon administrative boundary overlays (Khon Kaen + any installed regions)
+      final layers = ((styleJson['layers'] as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      var addedBoundary = false;
+      for (final bSpec in boundaryPackCatalog) {
+        final bFile = File(p.join(dir.path, bSpec.plainFileName));
+        if (await bFile.exists() && await bFile.length() > 500) {
+          final srcId = 'admin_${bSpec.id}';
+          sources[srcId] = {
+            'type': 'geojson',
+            'data': 'file://${bFile.path}',
+          };
+          layers.addAll([
+            {
+              'id': '$srcId-tambon-line',
+              'type': 'line',
+              'source': srcId,
+              'filter': ['==', ['get', 'level'], 'tambon'],
+              'minzoom': 10.5,
+              'paint': {
+                'line-color': (satelliteMode || darkMode) ? '#f48fb1' : '#7b1fa2',
+                'line-width': 1.3,
+                'line-dasharray': [3, 2],
+                'line-opacity': 0.85,
+              },
             },
-          },
-          {
-            'id': 'kk-district-line',
-            'type': 'line',
-            'source': 'kk_boundaries',
-            'filter': ['==', ['get', 'level'], 'district'],
-            'minzoom': 8.0,
-            'paint': {
-              'line-color': (satelliteMode || darkMode) ? '#ffd54f' : '#4a148c',
-              'line-width': 2.2,
-              'line-opacity': 0.9,
+            {
+              'id': '$srcId-district-line',
+              'type': 'line',
+              'source': srcId,
+              'filter': ['==', ['get', 'level'], 'district'],
+              'minzoom': 8.0,
+              'paint': {
+                'line-color': (satelliteMode || darkMode) ? '#ffd54f' : '#4a148c',
+                'line-width': 2.2,
+                'line-opacity': 0.9,
+              },
             },
-          },
-        ]);
+          ]);
+          addedBoundary = true;
+        }
+      }
+      if (addedBoundary) {
         styleJson['layers'] = layers;
       }
 

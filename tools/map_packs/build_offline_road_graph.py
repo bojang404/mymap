@@ -40,6 +40,41 @@ AREAS: dict[str, tuple[float, float, float, float, Path]] = {
         105.70,
         Path(__file__).resolve().parents[2] / "build_map_packs" / "th_northeast_roads.json.gz",
     ),
+    "th_north": (
+        15.00,
+        97.30,
+        20.50,
+        101.40,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_north_roads.json.gz",
+    ),
+    "th_central": (
+        13.30,
+        99.40,
+        16.20,
+        101.55,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_central_roads.json.gz",
+    ),
+    "th_east": (
+        11.55,
+        100.80,
+        14.35,
+        102.95,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_east_roads.json.gz",
+    ),
+    "th_west": (
+        10.95,
+        98.15,
+        17.55,
+        100.25,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_west_roads.json.gz",
+    ),
+    "th_south": (
+        5.60,
+        98.10,
+        11.10,
+        102.15,
+        Path(__file__).resolve().parents[2] / "build_map_packs" / "th_south_roads.json.gz",
+    ),
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,7 +120,7 @@ def fetch_overpass(area: str, south: float, west: float, north: float, east: flo
         print(f"[cache] Using {cache_json} ({cache_json.stat().st_size / (1024 * 1024):.2f} MB)")
         return json.loads(cache_json.read_text(encoding="utf-8"))
 
-    if area == "th_northeast":
+    if area.startswith("th_"):
         hw_keys = [
             "motorway",
             "motorway_link",

@@ -33,6 +33,14 @@ class OfflineRoadRouter {
   static const String assetPath = 'assets/map_packs/kk_8districts_roads.json.gz';
   static const String provinceAddonFileName = 'kk_province_roads.json.gz';
   static const String isanAddonFileName = 'th_northeast_roads.json.gz';
+  static const List<String> regionalAddonFileNames = [
+    'th_northeast_roads.json.gz',
+    'th_north_roads.json.gz',
+    'th_central_roads.json.gz',
+    'th_east_roads.json.gz',
+    'th_west_roads.json.gz',
+    'th_south_roads.json.gz',
+  ];
 
   Future<RouteEstimate?> findRoute({
     required double fromLat,
@@ -79,7 +87,9 @@ class OfflineRoadRouter {
         final data = await rootBundle.load(assetPath);
         candidates.add(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
       } catch (_) {}
-      await tryAddFile(isanAddonFileName);
+      for (final fileName in regionalAddonFileNames) {
+        await tryAddFile(fileName);
+      }
 
       for (final bytes in candidates) {
         final result = await compute(

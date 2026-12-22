@@ -23,13 +23,9 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   Map<String, RemotePackMeta> _remoteManifest = const {};
   String _baseUrl = '';
   bool _highRamMode = false;
-  bool _provinceRoadsInstalled = false;
-  int _provinceRoadsBytes = 0;
-  bool _isanRoadsInstalled = false;
-  int _isanRoadsBytes = 0;
+  Map<String, ({bool installed, int sizeBytes})> _roadPackStatuses = const {};
+  Map<String, ({bool installed, int sizeBytes})> _boundaryPackStatuses = const {};
   Map<String, ({bool installed, int sizeBytes})> _poiPackStatuses = const {};
-  bool _boundariesInstalled = false;
-  int _boundariesBytes = 0;
   bool _offlineSatInstalled = false;
   int _offlineSatBytes = 0;
   bool _loading = true;
@@ -60,10 +56,9 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final list = await widget.manager.listPackStatuses();
       final url = await widget.manager.getPacksBaseUrl();
       final highRam = await widget.manager.loadHighRamMode();
-      final roadStatus = await widget.manager.getProvinceRoadGraphStatus();
-      final isanRoadStatus = await widget.manager.getIsanRoadGraphStatus();
+      final roadStatuses = await widget.manager.getAllRoadGraphPackStatuses();
+      final boundaryStatuses = await widget.manager.getAllBoundaryPackStatuses();
       final poiStatuses = await widget.manager.getAllPoiPackStatuses();
-      final boundariesStatus = await widget.manager.getBoundariesPackStatus();
       final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
       final otaAt = await widget.manager.getCoreLandmarksOtaUpdatedAt();
       Map<String, RemotePackMeta> remote = _remoteManifest;
@@ -79,13 +74,9 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _statuses = list;
           _baseUrl = url;
           _highRamMode = highRam;
-          _provinceRoadsInstalled = roadStatus.installed;
-          _provinceRoadsBytes = roadStatus.sizeBytes;
-          _isanRoadsInstalled = isanRoadStatus.installed;
-          _isanRoadsBytes = isanRoadStatus.sizeBytes;
+          _roadPackStatuses = roadStatuses;
+          _boundaryPackStatuses = boundaryStatuses;
           _poiPackStatuses = poiStatuses;
-          _boundariesInstalled = boundariesStatus.installed;
-          _boundariesBytes = boundariesStatus.sizeBytes;
           _offlineSatInstalled = offlineSatStatus.installed;
           _offlineSatBytes = offlineSatStatus.sizeBytes;
           _coreOtaUpdatedAt = otaAt;
@@ -391,75 +382,66 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                       },
                     ),
                   ),
-                  _buildAddonCard(
-                    packId: '__kk_province_roads__',
-                    title: 'กราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ)',
-                    description: 'ขยายนำทางตามถนนจริงออฟไลน์จาก 8 อำเภอ เป็นครบทั้ง 26 อำเภอ จ.ขอนแก่น (~5.8 MB)',
-                    installed: _provinceRoadsInstalled,
-                    sizeBytes: _provinceRoadsBytes,
-                    installedSuffix: 'นำทางถนนจริงออฟไลน์ได้ทั้ง 26 อำเภอ',
-                    downloadLabel: 'ดาวน์โหลดกราฟถนน',
-                    onDownload: () => _downloadCustomAddon(
-                      packId: '__kk_province_roads__',
-                      successMessage: 'ดาวน์โหลดกราฟถนนนำทางออฟไลน์ทั้ง จ.ขอนแก่น (26 อำเภอ) แล้ว',
-                      action: (url, onProg, token) => widget.manager.downloadProvinceRoadGraph(
-                        baseUrl: url,
-                        onProgress: onProg,
-                        cancelToken: token,
+                  const SizedBox(height: 8),
+                  _sectionHeader(context, 'กราฟถนนนำทางออฟไลน์ (จ.ขอนแก่น / 6 ภาคของไทย)'),
+                  ...MapPackManager.roadGraphPackCatalog.map((spec) {
+                    final st = _roadPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
+                    return _buildAddonCard(
+                      packId: '__${spec.id}__',
+                      title: spec.titleTh,
+                      description: spec.descriptionTh,
+                      installed: st.installed,
+                      sizeBytes: st.sizeBytes,
+                      installedSuffix: spec.installedSuffix,
+                      downloadLabel: 'ดาวน์โหลดกราฟถนน',
+                      onDownload: () => _downloadCustomAddon(
+                        packId: '__${spec.id}__',
+                        successMessage: 'ดาวน์โหลด ${spec.titleTh} แล้ว',
+                        action: (url, onProg, token) => widget.manager.downloadRoadGraphPack(
+                          spec,
+                          baseUrl: url,
+                          onProgress: onProg,
+                          cancelToken: token,
+                        ),
                       ),
-                    ),
-                    onDelete: () async {
-                      await widget.manager.deleteProvinceRoadGraph();
-                      _changed = true;
-                      await _reload(fetchManifest: false);
-                    },
-                  ),
-                  _buildAddonCard(
-                    packId: '__th_northeast_roads__',
-                    title: 'กราฟถนนนำทางออฟไลน์ภาคอีสาน (20 จังหวัด)',
-                    description: 'นำทางทางหลวงหลัก-รองข้ามจังหวัดทั่วภาคอีสานแบบออฟไลน์ (~4.3 MB)',
-                    installed: _isanRoadsInstalled,
-                    sizeBytes: _isanRoadsBytes,
-                    installedSuffix: 'นำทางข้ามจังหวัดภาคอีสานแบบออฟไลน์ได้แล้ว',
-                    downloadLabel: 'ดาวน์โหลดกราฟถนนอีสาน',
-                    onDownload: () => _downloadCustomAddon(
-                      packId: '__th_northeast_roads__',
-                      successMessage: 'ดาวน์โหลดกราฟถนนนำทางออฟไลน์ภาคอีสาน (20 จังหวัด) แล้ว',
-                      action: (url, onProg, token) => widget.manager.downloadIsanRoadGraph(
-                        baseUrl: url,
-                        onProgress: onProg,
-                        cancelToken: token,
+                      onDelete: () async {
+                        await widget.manager.deleteRoadGraphPack(spec);
+                        _changed = true;
+                        await _reload(fetchManifest: false);
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 8),
+                  _sectionHeader(context, 'เส้นแบ่งเขตอำเภอ/ตำบล (จ.ขอนแก่น / 6 ภาคของไทย)'),
+                  ...MapPackManager.boundaryPackCatalog.map((spec) {
+                    final st = _boundaryPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
+                    return _buildAddonCard(
+                      packId: '__${spec.id}__',
+                      title: spec.titleTh,
+                      description: spec.descriptionTh,
+                      installed: st.installed,
+                      sizeBytes: st.sizeBytes,
+                      installedSuffix: 'แสดงเส้นแบ่งเขตอำเภอ-ตำบลบนแผนที่แล้ว',
+                      downloadLabel: 'ดาวน์โหลดเส้นแบ่งเขต',
+                      onDownload: () => _downloadCustomAddon(
+                        packId: '__${spec.id}__',
+                        successMessage: 'ติดตั้ง ${spec.titleTh} แล้ว',
+                        action: (url, onProg, token) => widget.manager.downloadBoundaryPack(
+                          spec,
+                          baseUrl: url,
+                          onProgress: onProg,
+                          cancelToken: token,
+                        ),
                       ),
-                    ),
-                    onDelete: () async {
-                      await widget.manager.deleteIsanRoadGraph();
-                      _changed = true;
-                      await _reload(fetchManifest: false);
-                    },
-                  ),
-                  _buildAddonCard(
-                    packId: '__kk_boundaries__',
-                    title: 'เส้นแบ่งเขตการปกครอง จ.ขอนแก่น (26 อำเภอ / 199 ตำบล)',
-                    description: 'แสดงเส้นแบ่งเขตอำเภอและเส้นประแบ่งเขตตำบลซ้อนบนแผนที่ (~0.2 MB)',
-                    installed: _boundariesInstalled,
-                    sizeBytes: _boundariesBytes,
-                    installedSuffix: 'แสดงเส้นแบ่งเขตอำเภอ-ตำบลบนแผนที่แล้ว',
-                    downloadLabel: 'ดาวน์โหลดเส้นแบ่งเขต',
-                    onDownload: () => _downloadCustomAddon(
-                      packId: '__kk_boundaries__',
-                      successMessage: 'ติดตั้งเส้นแบ่งเขตอำเภอ/ตำบล จ.ขอนแก่น แล้ว',
-                      action: (url, onProg, token) => widget.manager.downloadBoundariesPack(
-                        baseUrl: url,
-                        onProgress: onProg,
-                        cancelToken: token,
-                      ),
-                    ),
-                    onDelete: () async {
-                      await widget.manager.deleteBoundariesPack();
-                      _changed = true;
-                      await _reload(fetchManifest: false);
-                    },
-                  ),
+                      onDelete: () async {
+                        await widget.manager.deleteBoundaryPack(spec);
+                        _changed = true;
+                        await _reload(fetchManifest: false);
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 8),
+                  _sectionHeader(context, 'ภาพถ่ายดาวเทียมออฟไลน์'),
                   _buildAddonCard(
                     packId: '__kk_8districts_sat__',
                     title: 'ภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก จ.ขอนแก่น',
