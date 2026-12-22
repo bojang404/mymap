@@ -172,7 +172,19 @@ class RouteService {
     required double fromLng,
     required double toLat,
     required double toLng,
+    bool preferOffline = false,
   }) async {
+    if (preferOffline) {
+      final offlineRoad = await _offlineRouter.findRoute(
+        fromLat: fromLat,
+        fromLng: fromLng,
+        toLat: toLat,
+        toLng: toLng,
+      );
+      if (offlineRoad != null) return offlineRoad;
+      return estimateOffline(fromLat: fromLat, fromLng: fromLng, toLat: toLat, toLng: toLng);
+    }
+
     final url = '$_osrmBase/$fromLng,$fromLat;$toLng,$toLat';
     try {
       final resp = await _dio.get<dynamic>(

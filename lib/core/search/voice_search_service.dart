@@ -25,6 +25,7 @@ class VoiceSearchService {
   Future<VoiceSearchResult> listen({
     String locale = 'th-TH',
     String prompt = 'พูดชื่อสถานที่ หมู่บ้าน หรือบ้านเลขที่...',
+    bool preferOffline = false,
   }) async {
     try {
       await _tts?.stop();
@@ -33,6 +34,7 @@ class VoiceSearchService {
       final raw = await channel.invokeMethod<String>('listen', {
         'locale': locale,
         'prompt': prompt,
+        if (preferOffline) 'preferOffline': true,
       });
       final trimmed = raw?.trim();
       if (trimmed == null || trimmed.isEmpty) {

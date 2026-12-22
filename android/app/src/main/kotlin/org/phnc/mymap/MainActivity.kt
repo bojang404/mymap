@@ -70,7 +70,8 @@ class MainActivity : FlutterActivity() {
             if (call.method == "listen") {
                 val locale = call.argument<String>("locale") ?: "th-TH"
                 val prompt = call.argument<String>("prompt") ?: "พูดชื่อสถานที่ หมู่บ้าน หรือบ้านเลขที่..."
-                startVoiceSearch(locale, prompt, result)
+                val preferOffline = call.argument<Boolean>("preferOffline") ?: false
+                startVoiceSearch(locale, prompt, preferOffline, result)
             } else {
                 result.notImplemented()
             }
@@ -431,7 +432,12 @@ class MainActivity : FlutterActivity() {
         return outFile.absolutePath
     }
 
-    private fun startVoiceSearch(locale: String, prompt: String, result: MethodChannel.Result) {
+    private fun startVoiceSearch(
+        locale: String,
+        prompt: String,
+        preferOffline: Boolean,
+        result: MethodChannel.Result,
+    ) {
         pendingVoiceResult?.success(null)
         pendingVoiceResult = result
 
@@ -445,6 +451,9 @@ class MainActivity : FlutterActivity() {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
         }
         try {
             @Suppress("DEPRECATION")

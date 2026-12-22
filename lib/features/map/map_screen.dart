@@ -854,6 +854,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         fromLng: fromLng,
         toLat: toLat,
         toLng: toLng,
+        preferOffline: widget.isOffline,
       );
       if (!mounted) return;
       setState(() {
@@ -1135,6 +1136,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         fromLng: lng,
         toLat: target.latitude,
         toLng: target.longitude,
+        preferOffline: widget.isOffline,
       );
       if (!mounted) return;
       setState(() {
@@ -1403,6 +1405,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     } else {
       final res = await _voiceSearch.listen(
         prompt: 'พูดคำสั่ง เช่น นำทางไป ปั๊มใกล้สุด, อยู่ไหน, เหลืออีกกี่กิโล, เยี่ยมแล้ว...',
+        preferOffline: widget.isOffline,
       );
       if (!mounted) return;
       if (res.errorMessage != null) {

@@ -165,11 +165,34 @@ class _HomeShellState extends State<HomeShell> {
       }
       _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
         if (!mounted) return;
-        setState(() => _isOffline = results.every((r) => r == ConnectivityResult.none));
+        final wasOffline = _isOffline;
+        final nowOffline = results.every((r) => r == ConnectivityResult.none);
+        setState(() => _isOffline = nowOffline);
+        if (wasOffline && !nowOffline) {
+          unawaited(_notifyPendingSyncWhenBackOnline());
+        }
       });
     } catch (_) {
       // Safe no-op in unit tests without connectivity platform channel.
     }
+  }
+
+  Future<void> _notifyPendingSyncWhenBackOnline() async {
+    if (_syncing) return;
+    final pending = await (widget.db.select(widget.db.housePins)
+          ..where((t) => t.syncStatus.equals('PENDING')))
+        .get();
+    if (!mounted || pending.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('กลับมาออนไลน์แล้ว · มี ${pending.length} หมุดรอซิงก์'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'ซิงก์เลย',
+          onPressed: _runQuickSync,
+        ),
+      ),
+    );
   }
 
   @override
@@ -750,6 +773,7 @@ class _HomeShellState extends State<HomeShell> {
         voiceSearch: _voiceSearch,
         longdoSearch: _longdoSearch,
         autoStartVoice: autoStartVoice,
+        isOffline: _isOffline,
         initialRefLat: _userGps?.latitude ?? _mapFocusRequest.value?.lat ?? 15.8167,
         initialRefLng: _userGps?.longitude ?? _mapFocusRequest.value?.lng ?? 102.5989,
         initialRefFromGps: _userGps != null,
@@ -1457,6 +1481,7 @@ class _QuickOfflineSearchSheet extends StatefulWidget {
     required this.onDirectVoiceNavigate,
     required this.onQuickPinFromSearch,
     this.autoStartVoice = false,
+    this.isOffline = false,
   });
 
   final AppDatabase db;
@@ -1464,6 +1489,7 @@ class _QuickOfflineSearchSheet extends StatefulWidget {
   final VoiceSearchService voiceSearch;
   final LongdoSearchService longdoSearch;
   final bool autoStartVoice;
+  final bool isOffline;
   final double initialRefLat;
   final double initialRefLng;
   final bool initialRefFromGps;
@@ -1822,8 +1848,9 @@ class _QuickOfflineSearchSheetState extends State<_QuickOfflineSearchSheet> {
         _landmarks = lms;
         _pins = pins;
       });
-      // Auto-fallback to Longdo Map online search when offline search has 0 hits.
-      if (lms.isEmpty &&
+      // Auto-fallback to Longdo Map online search only when online.
+      if (!widget.isOffline &&
+          lms.isEmpty &&
           pins.isEmpty &&
           q.length >= 2 &&
           widget.longdoSearch.isConfigured) {
