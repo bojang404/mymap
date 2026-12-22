@@ -411,30 +411,111 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: remaining.length >= 2 ? _reoptimizeNearest : null,
-                    icon: const Icon(Icons.auto_fix_high, size: 17),
-                    label: const Text('เรียงใกล้สุดใหม่'),
+                OutlinedButton.icon(
+                  onPressed: remaining.length >= 2 ? _reoptimizeNearest : null,
+                  icon: const Icon(Icons.auto_fix_high, size: 17),
+                  label: const Text('เรียงใหม่', style: TextStyle(fontSize: 12.5)),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: FilledButton.icon(
+                  child: OutlinedButton.icon(
                     onPressed: remaining.isEmpty
                         ? null
-                        : () => _mapsIo.openMultiStopInGoogleMaps(
-                              stops: remaining.map((s) => (s.lat, s.lng)).toList(),
+                        : () => _mapsIo.shareMultiStopRoute(
+                              stops: remaining
+                                  .map((s) => (label: s.label, lat: s.lat, lng: s.lng))
+                                  .toList(),
                               originLat: widget.originLat,
                               originLng: widget.originLng,
                             ),
+                    icon: const Icon(Icons.share_outlined, size: 17),
+                    label: Text(
+                      remaining.length > 10 ? 'แชร์ลิงก์ (${(remaining.length / 10).ceil()} ชุด)' : 'แชร์ลิงก์',
+                      style: const TextStyle(fontSize: 12.5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: remaining.isEmpty ? null : () => _openInGoogleMaps(remaining),
                     icon: const Icon(Icons.map_outlined, size: 17),
-                    label: const Text('Google Maps'),
+                    label: const Text('Google Maps', style: TextStyle(fontSize: 12.5)),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    ),
                   ),
                 ),
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openInGoogleMaps(List<MissionStop> remaining) async {
+    if (remaining.length <= 10) {
+      await _mapsIo.openMultiStopInGoogleMaps(
+        stops: remaining.map((s) => (s.lat, s.lng)).toList(),
+        originLat: widget.originLat,
+        originLng: widget.originLng,
+      );
+      return;
+    }
+    final totalChunks = (remaining.length / 10).ceil();
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'เลือกชุดเส้นทาง Google Maps (สูงสุด 10 จุด/ชุด)',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              for (var c = 0; c < totalChunks; c++)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(child: Text('${c + 1}')),
+                  title: Text(
+                    'ชุดที่ ${c + 1}: จุดที่ ${c * 10 + 1} – ${(c + 1) * 10 > remaining.length ? remaining.length : (c + 1) * 10}',
+                  ),
+                  subtitle: Text(
+                    remaining[c * 10].label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.open_in_new, size: 18),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    final start = c * 10;
+                    final end = (start + 10 > remaining.length) ? remaining.length : start + 10;
+                    final slice = remaining.sublist(start, end);
+                    final oLat = c == 0 ? widget.originLat : remaining[start - 1].lat;
+                    final oLng = c == 0 ? widget.originLng : remaining[start - 1].lng;
+                    _mapsIo.openMultiStopInGoogleMaps(
+                      stops: slice.map((s) => (s.lat, s.lng)).toList(),
+                      originLat: oLat,
+                      originLng: oLng,
+                    );
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

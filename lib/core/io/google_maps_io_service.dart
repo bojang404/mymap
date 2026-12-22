@@ -90,6 +90,63 @@ class GoogleMapsIoService {
     return false;
   }
 
+  /// Splits any list of mission stops into Google Maps multi-stop chunks
+  /// (max 10 stops per link, chaining each chunk's origin from the previous
+  /// chunk's final stop) and formats a clean Thai message ready to share via LINE.
+  String buildMultiStopShareText({
+    required List<({String label, double lat, double lng})> stops,
+    double? originLat,
+    double? originLng,
+    String title = 'เส้นทางภารกิจ MyMap',
+  }) {
+    if (stops.isEmpty) return '';
+    const chunkSize = 10;
+    final totalChunks = (stops.length / chunkSize).ceil();
+    final lines = <String>[
+      '$title (${stops.length} จุด)',
+    ];
+
+    for (var chunk = 0; chunk < totalChunks; chunk++) {
+      final start = chunk * chunkSize;
+      final end = (start + chunkSize > stops.length) ? stops.length : start + chunkSize;
+      final slice = stops.sublist(start, end);
+      final double? cOriginLat = chunk == 0 ? originLat : stops[start - 1].lat;
+      final double? cOriginLng = chunk == 0 ? originLng : stops[start - 1].lng;
+      final uri = buildMultiStopUri(
+        stops: slice.map((s) => (s.lat, s.lng)).toList(),
+        originLat: cOriginLat,
+        originLng: cOriginLng,
+      );
+
+      lines.add('');
+      if (totalChunks > 1) {
+        lines.add('📍 ชุดที่ ${chunk + 1}/$totalChunks (จุด ${start + 1}–$end):');
+      }
+      for (var i = 0; i < slice.length; i++) {
+        lines.add('${start + i + 1}. ${slice[i].label}');
+      }
+      lines.add(uri.toString());
+    }
+    return lines.join('\n');
+  }
+
+  /// Shares a multi-stop Google Maps route (auto-chunked every 10 stops) via Share Sheet.
+  Future<void> shareMultiStopRoute({
+    required List<({String label, double lat, double lng})> stops,
+    double? originLat,
+    double? originLng,
+    String title = 'เส้นทางภารกิจ MyMap',
+  }) async {
+    final text = buildMultiStopShareText(
+      stops: stops,
+      originLat: originLat,
+      originLng: originLng,
+      title: title,
+    );
+    if (text.isEmpty) return;
+    await Share.share(text);
+  }
+
   (double lat, double lng)? parseCoordsFromUrl(String rawUrl) {
     final decoded = Uri.decodeFull(rawUrl.trim());
     final dMatch = _d3d4Pattern.firstMatch(decoded);

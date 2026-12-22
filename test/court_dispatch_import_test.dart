@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:osm_pinmap_offline/core/db/app_database.dart';
 import 'package:osm_pinmap_offline/core/io/court_dispatch_import_service.dart';
+import 'package:osm_pinmap_offline/core/io/google_maps_io_service.dart';
 
 Uint8List _buildSampleDispatchXlsx() {
   final sharedStrings = <String>[
@@ -203,5 +204,23 @@ void main() {
     expect(inserted.recipientName, 'นางสาวมาลี สุขใจ');
     expect(inserted.recipientRole, 'จำเลยที่ 2');
     expect(inserted.refCode, 'อ456/2569');
+  });
+
+  test('buildMultiStopShareText splits >10 stops into chained Google Maps chunks', () {
+    final mapsIo = GoogleMapsIoService();
+    final stops = List.generate(
+      14,
+      (i) => (label: 'บ้านเลขที่ ${i + 1}', lat: 15.80 + i * 0.01, lng: 102.60 + i * 0.01),
+    );
+    final text = mapsIo.buildMultiStopShareText(
+      stops: stops,
+      originLat: 15.79,
+      originLng: 102.59,
+    );
+    expect(text, contains('ชุดที่ 1/2 (จุด 1–10)'));
+    expect(text, contains('ชุดที่ 2/2 (จุด 11–14)'));
+    expect(RegExp(r'https://www\.google\.com/maps/dir/').allMatches(text).length, 2);
+    // Chunk 2 origin should chain from stop #10 (index 9 => 15.89, 102.69)
+    expect(text, contains('origin=15.890000%2C102.690000'));
   });
 }

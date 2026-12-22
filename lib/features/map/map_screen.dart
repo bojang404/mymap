@@ -3439,6 +3439,23 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final remaining = _missionQueue.sublist(_missionIndex);
+                      _mapsIo.openMultiStopInGoogleMaps(
+                        stops: remaining.map((s) => (s.lat, s.lng)).toList(),
+                        originLat: _lastGpsPosition?.latitude,
+                        originLng: _lastGpsPosition?.longitude,
+                      );
+                    },
+                    icon: const Icon(Icons.map_outlined, size: 15),
+                    label: const Text('Maps', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   TextButton(
                     onPressed: () => _advanceMissionStop(),
                     style: TextButton.styleFrom(
