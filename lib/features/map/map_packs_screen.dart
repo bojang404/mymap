@@ -28,6 +28,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   Map<String, ({bool installed, int sizeBytes})> _poiPackStatuses = const {};
   bool _offlineSatInstalled = false;
   int _offlineSatBytes = 0;
+  bool _offlineSatHdInstalled = false;
+  int _offlineSatHdBytes = 0;
   bool _loading = true;
   bool _updatingCorePois = false;
   String? _coreOtaUpdatedAt;
@@ -60,6 +62,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final boundaryStatuses = await widget.manager.getAllBoundaryPackStatuses();
       final poiStatuses = await widget.manager.getAllPoiPackStatuses();
       final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
+      final offlineSatHdStatus = await widget.manager.getOfflineSatelliteHdStatus();
       final otaAt = await widget.manager.getCoreLandmarksOtaUpdatedAt();
       Map<String, RemotePackMeta> remote = _remoteManifest;
       if (fetchManifest && url.isNotEmpty) {
@@ -79,6 +82,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _poiPackStatuses = poiStatuses;
           _offlineSatInstalled = offlineSatStatus.installed;
           _offlineSatBytes = offlineSatStatus.sizeBytes;
+          _offlineSatHdInstalled = offlineSatHdStatus.installed;
+          _offlineSatHdBytes = offlineSatHdStatus.sizeBytes;
           _coreOtaUpdatedAt = otaAt;
           _remoteManifest = remote;
         });
@@ -461,6 +466,29 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     ),
                     onDelete: () async {
                       await widget.manager.deleteOfflineSatellitePack();
+                      _changed = true;
+                      await _reload(fetchManifest: false);
+                    },
+                  ),
+                  _buildAddonCard(
+                    packId: '__kk_8districts_sat_hd__',
+                    title: 'ดาวเทียม HD หมู่บ้าน 8 อำเภอ จ.ขอนแก่น (Smart Village z16–z17)',
+                    description: 'ภาพดาวเทียมความละเอียดสูงเห็นหลังคาบ้าน รัศมี 600 ม. รอบทุกหมู่บ้านใน 8 อำเภอหลัก (~221 MB · ซ้อนบนแพ็ค z10–z15)',
+                    installed: _offlineSatHdInstalled,
+                    sizeBytes: _offlineSatHdBytes,
+                    installedSuffix: 'พร้อมดูภาพหลังคาบ้านระดับ z16–z17 แบบออฟไลน์แล้ว',
+                    downloadLabel: 'ดาวน์โหลดดาวเทียม HD (z16–z17)',
+                    onDownload: () => _downloadCustomAddon(
+                      packId: '__kk_8districts_sat_hd__',
+                      successMessage: 'ดาวน์โหลดดาวเทียม HD หมู่บ้าน 8 อำเภอ (z16–z17) แล้ว',
+                      action: (url, onProg, token) => widget.manager.downloadOfflineSatelliteHdPack(
+                        baseUrl: url,
+                        onProgress: onProg,
+                        cancelToken: token,
+                      ),
+                    ),
+                    onDelete: () async {
+                      await widget.manager.deleteOfflineSatelliteHdPack();
                       _changed = true;
                       await _reload(fetchManifest: false);
                     },

@@ -351,6 +351,7 @@ class MapPackManager {
   static const String kkBoundariesPackFileName = 'kk_admin_boundaries.geojson.gz';
   static const String kkBoundariesPlainFileName = 'kk_admin_boundaries.geojson';
   static const String kk8SatellitePackFileName = 'kk_8districts_satellite.mbtiles';
+  static const String kk8SatelliteHdPackFileName = 'kk_8districts_satellite_hd.mbtiles';
   static const String defaultBaseUrl = String.fromEnvironment('MAP_PACKS_BASE_URL', defaultValue: '');
 
   final AppDatabase _db;
@@ -765,6 +766,23 @@ class MapPackManager {
 
   Future<void> deleteOfflineSatellitePack() => deleteAddonFile(kk8SatellitePackFileName);
 
+  Future<({bool installed, int sizeBytes})> getOfflineSatelliteHdStatus() =>
+      getAddonFileStatus(kk8SatelliteHdPackFileName);
+
+  Future<File> downloadOfflineSatelliteHdPack({
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        kk8SatelliteHdPackFileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteOfflineSatelliteHdPack() => deleteAddonFile(kk8SatelliteHdPackFileName);
+
   /// Fetches `<baseUrl>/manifest.json` so the UI knows remote sizes & SHA-256 hashes.
   Future<Map<String, RemotePackMeta>> fetchRemoteManifest(String baseUrl) async {
     final cleanBase = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -919,18 +937,34 @@ class MapPackManager {
       if (satelliteMode) {
         final offlineSatFile = File(p.join(dir.path, kk8SatellitePackFileName));
         final hasOfflineSat = await offlineSatFile.exists() && await offlineSatFile.length() > 10000;
+        final offlineSatHdFile = File(p.join(dir.path, kk8SatelliteHdPackFileName));
+        final hasOfflineSatHd =
+            await offlineSatHdFile.exists() && await offlineSatHdFile.length() > 10000;
         final offlineSource = {
           'type': 'raster',
           'url': 'mbtiles://${offlineSatFile.path}',
           'tileSize': 256,
         };
-        final useOfflineOnly = hasOfflineSat && !satelliteOnline;
+        final offlineHdSource = {
+          'type': 'raster',
+          'url': 'mbtiles://${offlineSatHdFile.path}',
+          'tileSize': 256,
+        };
+        final useOfflineOnly = (hasOfflineSat || hasOfflineSatHd) && !satelliteOnline;
         if (useOfflineOnly) {
-          sources['esri_satellite'] = offlineSource;
+          if (hasOfflineSat) {
+            sources['esri_satellite'] = offlineSource;
+          }
+          if (hasOfflineSatHd) {
+            sources['satellite_offline_hd'] = offlineHdSource;
+          }
         } else {
           sources['esri_satellite'] = _onlineSatelliteSource();
           if (hasOfflineSat) {
             sources['satellite_offline_fallback'] = offlineSource;
+          }
+          if (hasOfflineSatHd) {
+            sources['satellite_offline_hd'] = offlineHdSource;
           }
         }
         final layers = ((styleJson['layers'] as List?) ?? const [])
@@ -938,23 +972,44 @@ class MapPackManager {
             .where((l) => l['id'] != 'water') // let real satellite water show through
             .toList();
         // Insert satellite raster layer(s) right after background
-        final insertIdx = layers.isNotEmpty && layers.first['id'] == 'background' ? 1 : 0;
-        if (hasOfflineSat && !useOfflineOnly) {
-          // Offline low-zoom imagery stays underneath; online high-zoom tiles draw on top.
-          layers.insert(insertIdx, {
-            'id': 'satellite-imagery-offline-fallback',
-            'type': 'raster',
-            'source': 'satellite_offline_fallback',
-            'paint': {'raster-opacity': 1.0},
-          });
-          layers.insert(insertIdx + 1, {
-            'id': 'satellite-imagery',
-            'type': 'raster',
-            'source': 'esri_satellite',
-            'paint': {'raster-opacity': 1.0},
-          });
+        var insertIdx = layers.isNotEmpty && layers.first['id'] == 'background' ? 1 : 0;
+        if (useOfflineOnly) {
+          if (hasOfflineSat) {
+            layers.insert(insertIdx++, {
+              'id': 'satellite-imagery',
+              'type': 'raster',
+              'source': 'esri_satellite',
+              'paint': {'raster-opacity': 1.0},
+            });
+          }
+          if (hasOfflineSatHd) {
+            layers.insert(insertIdx++, {
+              'id': 'satellite-imagery-hd',
+              'type': 'raster',
+              'source': 'satellite_offline_hd',
+              'minzoom': 15.5,
+              'paint': {'raster-opacity': 1.0},
+            });
+          }
         } else {
-          layers.insert(insertIdx, {
+          if (hasOfflineSat) {
+            layers.insert(insertIdx++, {
+              'id': 'satellite-imagery-offline-fallback',
+              'type': 'raster',
+              'source': 'satellite_offline_fallback',
+              'paint': {'raster-opacity': 1.0},
+            });
+          }
+          if (hasOfflineSatHd) {
+            layers.insert(insertIdx++, {
+              'id': 'satellite-imagery-offline-hd-fallback',
+              'type': 'raster',
+              'source': 'satellite_offline_hd',
+              'minzoom': 15.5,
+              'paint': {'raster-opacity': 1.0},
+            });
+          }
+          layers.insert(insertIdx++, {
             'id': 'satellite-imagery',
             'type': 'raster',
             'source': 'esri_satellite',
