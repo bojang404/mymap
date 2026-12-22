@@ -5,6 +5,7 @@ import '../../core/db/app_database.dart';
 import '../../core/io/google_maps_io_service.dart';
 import '../../core/routing/mission_queue_service.dart';
 import '../../core/routing/route_service.dart';
+import 'origin_picker_sheet.dart';
 
 /// Interactive manager for the active Mission Queue:
 /// - Quick-insert nearest Gas Station / 7-Eleven / Restaurant / Cafe as next stop
@@ -59,6 +60,9 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
   final _searchCtrl = TextEditingController();
   late List<MissionStop> _stops;
   late int _currentIndex;
+  late double _originLat;
+  late double _originLng;
+  String _originLabel = 'ตำแหน่งปัจจุบัน (GPS)';
   List<MissionStop> _searchResults = const [];
   bool _searching = false;
 
@@ -67,6 +71,8 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
     super.initState();
     _stops = List<MissionStop>.from(widget.stops);
     _currentIndex = widget.currentIndex.clamp(0, _stops.isEmpty ? 0 : _stops.length - 1);
+    _originLat = widget.originLat;
+    _originLng = widget.originLng;
   }
 
   @override
@@ -155,12 +161,12 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
       _stops = MissionQueueService.reorderNearestFrom(
         _stops,
         _currentIndex,
-        widget.originLat,
-        widget.originLng,
+        _originLat,
+        _originLng,
       );
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('จัดเรียงลำดับจุดที่เหลือจากใกล้ → ไกลใหม่แล้ว')),
+      SnackBar(content: Text('จัดเรียงลำดับจาก "$_originLabel" ใกล้ → ไกลใหม่แล้ว')),
     );
   }
 
@@ -216,6 +222,39 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
               ],
             ),
             const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(Icons.trip_origin, size: 15, color: Colors.teal),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'จุดเริ่มต้น: $_originLabel',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () async {
+                    final picked = await OriginPickerSheet.show(
+                      context,
+                      db: widget.db,
+                      currentGpsLat: widget.originLat,
+                      currentGpsLng: widget.originLng,
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _originLat = picked.lat;
+                        _originLng = picked.lng;
+                        _originLabel = picked.label;
+                      });
+                    }
+                  },
+                  child: const Text('เปลี่ยนจุดเริ่ม', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
             Text('แทรกจุดแวะพักใกล้สุด (เป็นจุดถัดไปทันที)',
                 style: Theme.of(context).textTheme.labelMedium),
             const SizedBox(height: 6),
@@ -453,8 +492,8 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
                               stops: remaining
                                   .map((s) => (label: s.label, lat: s.lat, lng: s.lng))
                                   .toList(),
-                              originLat: widget.originLat,
-                              originLng: widget.originLng,
+                              originLat: _originLat,
+                              originLng: _originLng,
                             ),
                     icon: const Icon(Icons.share_outlined, size: 17),
                     label: Text(
@@ -491,8 +530,8 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
     if (remaining.length <= 10) {
       await _mapsIo.openMultiStopInGoogleMaps(
         stops: remaining.map((s) => (s.lat, s.lng)).toList(),
-        originLat: widget.originLat,
-        originLng: widget.originLng,
+        originLat: _originLat,
+        originLng: _originLng,
       );
       return;
     }
@@ -530,8 +569,8 @@ class _MissionQueueSheetState extends State<MissionQueueSheet> {
                     final start = c * 10;
                     final end = (start + 10 > remaining.length) ? remaining.length : start + 10;
                     final slice = remaining.sublist(start, end);
-                    final oLat = c == 0 ? widget.originLat : remaining[start - 1].lat;
-                    final oLng = c == 0 ? widget.originLng : remaining[start - 1].lng;
+                    final oLat = c == 0 ? _originLat : remaining[start - 1].lat;
+                    final oLng = c == 0 ? _originLng : remaining[start - 1].lng;
                     _mapsIo.openMultiStopInGoogleMaps(
                       stops: slice.map((s) => (s.lat, s.lng)).toList(),
                       originLat: oLat,

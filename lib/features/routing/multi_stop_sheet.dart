@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/google_maps_io_service.dart';
 import '../../core/routing/route_service.dart';
+import 'origin_picker_sheet.dart';
 
 class MultiStopPlanResult {
   const MultiStopPlanResult({
@@ -70,6 +71,7 @@ class _MultiStopSheetState extends State<MultiStopSheet> {
   bool _loading = true;
   double _originLat = 15.89;
   double _originLng = 102.63;
+  String _originLabel = 'ตำแหน่งปัจจุบัน (GPS)';
 
   @override
   void initState() {
@@ -173,6 +175,31 @@ class _MultiStopSheetState extends State<MultiStopSheet> {
               spacing: 8,
               runSpacing: 4,
               children: [
+                ActionChip(
+                  avatar: const Icon(Icons.trip_origin, size: 15, color: Colors.teal),
+                  label: Text('เริ่ม: $_originLabel', style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () async {
+                    final picked = await OriginPickerSheet.show(
+                      context,
+                      db: widget.db,
+                      currentGpsLat: widget.initialOriginLat,
+                      currentGpsLng: widget.initialOriginLng,
+                    );
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _originLat = picked.lat;
+                        _originLng = picked.lng;
+                        _originLabel = picked.label;
+                        _pendingPins.sort((a, b) {
+                          final da = RouteService.haversineKm(_originLat, _originLng, a.lat, a.lng);
+                          final db = RouteService.haversineKm(_originLat, _originLng, b.lat, b.lng);
+                          return da.compareTo(db);
+                        });
+                      });
+                    }
+                  },
+                ),
                 Chip(label: Text('เลือกแล้ว ${_selectedIds.length}/10 หลัง')),
                 if (plan.ordered.isNotEmpty)
                   Chip(

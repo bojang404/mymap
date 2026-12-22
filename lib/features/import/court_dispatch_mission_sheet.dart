@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/court_dispatch_import_service.dart';
 import '../../core/routing/mission_queue_service.dart';
+import '../routing/origin_picker_sheet.dart';
 
 class CourtDispatchMissionResult {
   const CourtDispatchMissionResult({
@@ -62,6 +63,7 @@ class _CourtDispatchMissionSheetState extends State<CourtDispatchMissionSheet> {
   bool _saveAsPins = true;
   bool _optimizeNearest = true;
   bool _committing = false;
+  RouteOriginChoice? _customOrigin;
 
   late final List<String> _officers;
   late final List<String> _districts;
@@ -116,9 +118,9 @@ class _CourtDispatchMissionSheetState extends State<CourtDispatchMissionSheet> {
 
     setState(() => _committing = true);
     try {
-      double? originLat;
-      double? originLng;
-      if (_optimizeNearest) {
+      double? originLat = _customOrigin?.lat;
+      double? originLng = _customOrigin?.lng;
+      if (_optimizeNearest && (originLat == null || originLng == null)) {
         try {
           final enabled = await Geolocator.isLocationServiceEnabled();
           if (enabled) {
@@ -350,6 +352,30 @@ class _CourtDispatchMissionSheetState extends State<CourtDispatchMissionSheet> {
                     ),
             ),
             const Divider(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.trip_origin, size: 16, color: Colors.teal),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'จุดเริ่มต้น: ${_customOrigin?.label ?? 'ตำแหน่งปัจจุบัน (GPS)'}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  onPressed: () async {
+                    final picked = await OriginPickerSheet.show(context, db: widget.db);
+                    if (picked != null && mounted) {
+                      setState(() => _customOrigin = picked);
+                    }
+                  },
+                  child: const Text('เปลี่ยนจุดเริ่ม', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
             Wrap(
               spacing: 12,
               runSpacing: 0,
