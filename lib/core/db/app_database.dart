@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../config/low_ram_config.dart';
+import '../map/landmark_deduplicator.dart';
 import '../search/smart_search_helper.dart';
 
 part 'app_database.g.dart';
@@ -394,19 +395,29 @@ class AppDatabase extends _$AppDatabase {
       dbTypes = <String>[];
       for (final c in categories) {
         if (c == 'village') {
-          dbTypes.addAll(const ['moo_village', 'community']);
+          dbTypes.addAll(const [
+            'moo_village',
+            'community',
+            'village',
+            'hamlet',
+            'town',
+            'suburb',
+            'neighbourhood',
+            'quarter',
+          ]);
         } else {
           dbTypes.add(c);
         }
       }
     }
-    return (select(placeLandmarks)
+    final raw = await (select(placeLandmarks)
           ..where((t) =>
               t.lat.isBetweenValues(south, north) &
               t.lng.isBetweenValues(west, east) &
               t.placeType.isIn(dbTypes))
-          ..limit(limit))
+          ..limit(limit * 2))
         .get();
+    return LandmarkDeduplicator.deduplicate(raw, limit: limit);
   }
 
   static const List<String> poiCategories = [
@@ -472,10 +483,14 @@ class AppDatabase extends _$AppDatabase {
         ORDER BY $orderSql
         LIMIT ?
         ''',
-        variables: [...categoryVars(), ...distVars(), Variable.withInt(limit)],
+        variables: [...categoryVars(), ...distVars(), Variable.withInt(limit * 2)],
         readsFrom: {placeLandmarks},
       ).get();
-      return rows.map((r) => placeLandmarks.map(r.data)).toList();
+      return LandmarkDeduplicator.deduplicate(
+        rows.map((r) => placeLandmarks.map(r.data)).toList(),
+        limit: limit,
+        preserveInputOrder: true,
+      );
     }
 
     // Smart multi-token + Thai synonym search with prefix boost & proximity tie-break.
@@ -518,7 +533,7 @@ class AppDatabase extends _$AppDatabase {
       vars.add(Variable.withString(prefixPat));
       vars.add(Variable.withString(prefixPat));
     }
-    vars.add(Variable.withInt(limit));
+    vars.add(Variable.withInt(limit * 2));
 
     final rows = await customSelect(
       '''
@@ -530,7 +545,11 @@ class AppDatabase extends _$AppDatabase {
       variables: vars,
       readsFrom: {placeLandmarks},
     ).get();
-    return rows.map((r) => placeLandmarks.map(r.data)).toList();
+    return LandmarkDeduplicator.deduplicate(
+      rows.map((r) => placeLandmarks.map(r.data)).toList(),
+      limit: limit,
+      preserveInputOrder: true,
+    );
   }
 
   /// Offline reverse-geocoding: finds the closest village/subdistrict in
