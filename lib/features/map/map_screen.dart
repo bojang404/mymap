@@ -23,10 +23,12 @@ import '../../core/routing/route_service.dart';
 import '../../core/routing/trip_log_service.dart';
 import '../../core/search/smart_search_helper.dart';
 import '../../core/search/voice_search_service.dart';
+import '../../core/sync/supabase_sync_service.dart';
 import '../navigation/in_app_nav_controller.dart';
 import '../pins/photo_viewer_dialog.dart';
 import '../pins/pin_editor_sheet.dart';
 import '../pins/qr_share_sheet.dart';
+import '../routing/court_delivery_checkin_sheet.dart';
 import '../routing/mission_queue_sheet.dart';
 import '../routing/multi_stop_sheet.dart';
 import 'viewport_pin_loader.dart';
@@ -122,6 +124,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _locatingGps = false;
   String? _gpsIssueKind; // 'service_off', 'permission_denied', 'reduced_accuracy'
   bool _gpsIssueDismissed = false;
+  MapPackStatus? _suggestedSwitchPack;
+  String? _dismissedSwitchPackId;
   bool _crosshairMode = false;
   LatLng? _crosshairTarget;
   String? _crosshairAddress;
@@ -302,6 +306,68 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         lat: req.lat,
         lng: req.lng,
         label: req.label ?? 'พิกัดที่เลือก',
+      );
+    }
+  }
+
+  Future<void> _checkSuggestedMapPack(LatLng target) async {
+    final active = _activeStyle;
+    if (active == null || _satelliteMode) return;
+    bool inBounds(List<double> b, LatLng pt) =>
+        b.length >= 4 &&
+        pt.longitude >= b[0] &&
+        pt.latitude >= b[1] &&
+        pt.longitude <= b[2] &&
+        pt.latitude <= b[3];
+
+    if (inBounds(active.pack.bounds, target)) {
+      if (_suggestedSwitchPack != null && mounted) {
+        setState(() => _suggestedSwitchPack = null);
+      }
+      return;
+    }
+
+    final statuses = await widget.packManager.listPackStatuses();
+    // Prefer an installed pack covering target; otherwise first catalog pack covering target
+    MapPackStatus? bestInstalled;
+    MapPackStatus? bestCatalog;
+    for (final st in statuses) {
+      if (st.spec.id == active.pack.id) continue;
+      if (!inBounds(st.spec.bounds, target)) continue;
+      if (st.installed) {
+        bestInstalled ??= st;
+        if (st.spec.id == 'kk_province') bestInstalled = st;
+      } else {
+        bestCatalog ??= st;
+        if (st.spec.id == 'kk_province') bestCatalog = st;
+      }
+    }
+    final candidate = bestInstalled ?? bestCatalog;
+    if (!mounted) return;
+    if (candidate == null || candidate.spec.id == _dismissedSwitchPackId) {
+      if (_suggestedSwitchPack != null) setState(() => _suggestedSwitchPack = null);
+      return;
+    }
+    if (_suggestedSwitchPack?.spec.id != candidate.spec.id) {
+      setState(() => _suggestedSwitchPack = candidate);
+    }
+  }
+
+  Future<void> _switchToPackInPlace(MapPackStatus packStatus) async {
+    _savedCamera = _controller?.cameraPosition ?? _savedCamera;
+    await widget.packManager.activatePack(packStatus.spec.id);
+    _loader?.dispose();
+    _loader = null;
+    _controller = null;
+    if (!mounted) return;
+    setState(() {
+      _suggestedSwitchPack = null;
+      _dismissedSwitchPackId = null;
+    });
+    await _loadActiveStyle();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('สลับแผนที่ไปยัง "${packStatus.spec.nameTh}" แล้ว')),
       );
     }
   }
@@ -1239,9 +1305,103 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           content: Text(
             'อัปเดตพิกัดจริง "${stop.label}" เป็น GPS ปัจจุบันแล้ว (±${pos.accuracy.toStringAsFixed(0)} ม.)',
           ),
+          action: SnackBarAction(
+            label: 'บันทึกผลเลย',
+            onPressed: _openCourtDeliveryCheckIn,
+          ),
         ),
       );
     }
+  }
+
+  Future<void> _backgroundSyncCourtPinMap() async {
+    if (widget.isOffline) return;
+    try {
+      final sbKey = (await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseKey))?.trim() ?? '';
+      if (sbKey.isEmpty) return;
+      final savedUrl = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseUrl);
+      final sbUrl = (savedUrl != null && savedUrl.isNotEmpty)
+          ? savedUrl
+          : SupabaseSyncService.defaultSupabaseUrl;
+      final filterOfficer =
+          (await widget.db.getSyncMeta(SupabaseSyncService.metaFilterByOfficer)) == 'true';
+      final svc = SupabaseSyncService(
+        db: widget.db,
+        supabaseUrl: sbUrl,
+        supabaseAnonKey: sbKey,
+      );
+      await svc.syncNow(
+        officerFilter: filterOfficer ? AppPreferences.defaultAssignee.trim() : '',
+        enablePhotoSync: true,
+      );
+    } catch (_) {
+      // Safe silent fallback: pin stays PENDING in SQLite for next sync.
+    }
+  }
+
+  Future<void> _openCourtDeliveryCheckIn() async {
+    if (_missionQueue.isEmpty || _missionIndex >= _missionQueue.length) return;
+    final stop = _missionQueue[_missionIndex];
+    if (!stop.isHousePin || stop.pinId == null) {
+      await _handleMissionCheckIn('DONE');
+      return;
+    }
+
+    final res = await CourtDeliveryCheckInSheet.show(
+      context,
+      stop: stop,
+      initialGps: _lastGpsPosition,
+    );
+    if (res == null || !mounted) return;
+
+    final now = DateTime.now().toUtc();
+    final existing = await widget.db.getPinById(stop.pinId!);
+    final cleanedOldNote = (existing?.note ?? '')
+        .replaceAll(RegExp(r'\s*\|\s*\[ผลส่ง:[^\]]+\]'), '')
+        .replaceAll(RegExp(r'\[ผลส่ง:[^\]]+\]'), '')
+        .trim();
+    final noteParts = <String>[
+      if (cleanedOldNote.isNotEmpty) cleanedOldNote,
+      '[ผลส่ง: ${res.deliveryStatus}]',
+      if (res.note.isNotEmpty) res.note,
+    ];
+
+    await widget.db.insertVisitLog(
+      VisitLogsCompanion.insert(
+        id: const Uuid().v4(),
+        pinId: stop.pinId!,
+        visitStatus: Value(res.visitStatus == 'VISITED' ? 'VISITED' : 'NOT_HOME'),
+        note: Value(
+          '${res.deliveryStatus}${res.note.isNotEmpty ? ' — ${res.note}' : ''}',
+        ),
+        photoPath: Value(res.photoPath),
+        assignee: Value(AppPreferences.defaultAssignee),
+        visitedAt: now,
+      ),
+    );
+
+    await (widget.db.update(widget.db.housePins)..where((t) => t.id.equals(stop.pinId!))).write(
+      HousePinsCompanion(
+        lat: res.updateGps && res.lat != null ? Value(res.lat!) : const Value.absent(),
+        lng: res.updateGps && res.lng != null ? Value(res.lng!) : const Value.absent(),
+        visitStatus: Value(res.visitStatus),
+        note: Value(noteParts.join(' | ')),
+        photoPath: res.photoPath != null ? Value(res.photoPath) : const Value.absent(),
+        syncStatus: const Value('PENDING'),
+        updatedAt: Value(now),
+      ),
+    );
+
+    if (res.visitStatus == 'VISITED') {
+      _missionVisitedCount++;
+    } else {
+      _missionNotHomeCount++;
+    }
+    await _loader?.refreshNow();
+    unawaited(_backgroundSyncCourtPinMap());
+    await _advanceMissionStop(
+      feedback: 'บันทึกผล "${res.deliveryStatus}": ${stop.label}',
+    );
   }
 
   Future<void> _handleMissionCheckIn(String status) async {
@@ -2572,9 +2732,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           },
           onCameraIdle: () {
             _loader?.onCameraIdle();
-            if (_crosshairMode) {
-              final target = _controller?.cameraPosition?.target;
-              if (target != null && mounted) {
+            final target = _controller?.cameraPosition?.target;
+            if (target != null) {
+              unawaited(_checkSuggestedMapPack(target));
+              if (_crosshairMode && mounted) {
                 setState(() => _crosshairTarget = target);
                 unawaited(_updateCrosshairAddress(target));
               }
@@ -2983,6 +3144,72 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
                             onPressed: () => setState(() => _gpsIssueDismissed = true),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (_suggestedSwitchPack != null && !_crosshairMode) ...[
+                  const SizedBox(height: 8),
+                  Material(
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(14),
+                    color: Theme.of(context).colorScheme.secondaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _suggestedSwitchPack!.installed
+                                ? Icons.swap_horiz
+                                : Icons.download_for_offline_outlined,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.onSecondaryContainer,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _suggestedSwitchPack!.installed
+                                  ? 'เข้าเขต ${_suggestedSwitchPack!.spec.nameTh} แล้ว'
+                                  : 'นอกเขตแพ็คปัจจุบัน — แนะนำโหลด ${_suggestedSwitchPack!.spec.nameTh}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context).colorScheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            ),
+                            onPressed: () {
+                              final pack = _suggestedSwitchPack!;
+                              if (pack.installed) {
+                                unawaited(_switchToPackInPlace(pack));
+                              } else {
+                                widget.onOpenPackManager?.call();
+                              }
+                            },
+                            child: Text(
+                              _suggestedSwitchPack!.installed ? 'สลับแผนที่' : 'โหลดแพ็ค',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 16,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            onPressed: () => setState(() {
+                              _dismissedSwitchPackId = _suggestedSwitchPack?.spec.id;
+                              _suggestedSwitchPack = null;
+                            }),
                             icon: const Icon(Icons.close),
                           ),
                         ],
@@ -3773,10 +4000,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     FilledButton.icon(
                       onPressed: () {
                         HapticFeedback.lightImpact();
-                        _handleMissionCheckIn('VISITED');
+                        _openCourtDeliveryCheckIn();
                       },
-                      icon: const Icon(Icons.check, size: 15),
-                      label: const Text('เยี่ยมแล้ว', style: TextStyle(fontSize: 12)),
+                      icon: const Icon(Icons.fact_check_outlined, size: 15),
+                      label: const Text('บันทึกผลส่งหมาย', style: TextStyle(fontSize: 12)),
                       style: FilledButton.styleFrom(
                         backgroundColor: Colors.green.shade700,
                         visualDensity: VisualDensity.compact,
@@ -3785,12 +4012,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 6),
                     OutlinedButton.icon(
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        _handleMissionCheckIn('NOT_HOME');
-                      },
-                      icon: const Icon(Icons.person_off_outlined, size: 15),
-                      label: const Text('ไม่พบตัว', style: TextStyle(fontSize: 12)),
+                      onPressed: _updateCurrentMissionPinToGps,
+                      icon: const Icon(Icons.edit_location_alt_outlined, size: 15),
+                      label: const Text('ปักจุดจริง', style: TextStyle(fontSize: 12)),
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -3801,16 +4025,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       onPressed: _handleMissionPhoto,
                       icon: const Icon(Icons.camera_alt_outlined, size: 15),
                       label: const Text('ถ่ายรูป', style: TextStyle(fontSize: 12)),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    OutlinedButton.icon(
-                      onPressed: _updateCurrentMissionPinToGps,
-                      icon: const Icon(Icons.edit_location_alt_outlined, size: 15),
-                      label: const Text('ปักจุดจริง', style: TextStyle(fontSize: 12)),
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

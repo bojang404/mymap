@@ -196,6 +196,13 @@ class MapPackManager {
       installedSuffix: 'พร้อมนำทางออฟไลน์ทั้ง 26 อำเภอ จ.ขอนแก่นแล้ว',
     ),
     RoadGraphPackSpec(
+      id: 'roads_th_all_highways',
+      fileName: 'th_all_highways_roads.json.gz',
+      titleTh: 'กราฟถนนทั้งประเทศไทย (77 จังหวัด · ข้ามภาคได้)',
+      descriptionTh: 'นำทางออฟไลน์ข้ามภาคเหนือ–อีสาน–กลาง–ใต้ต่อเนื่องทั้งประเทศ (~15.2 MB)',
+      installedSuffix: 'พร้อมนำทางออฟไลน์ข้ามภาคทั่วประเทศไทยแล้ว',
+    ),
+    RoadGraphPackSpec(
       id: 'roads_th_northeast',
       fileName: 'th_northeast_roads.json.gz',
       titleTh: 'กราฟถนนภาคอีสาน (20 จังหวัด)',

@@ -127,7 +127,7 @@ void main() {
             subdistrict: const Value('เมืองพล'),
             district: const Value('พล'),
             refCode: const Value('ผบE 888/2569 / แดง:ผบE 12/2569'),
-            note: const Value('คำบังคับ | พบเจ้าบ้านรับหมาย'),
+            note: const Value('คำบังคับ | [ผลส่ง: ส่งได้ (รับหมายไว้)] | พบเจ้าบ้านรับหมาย'),
             visitStatus: const Value('VISITED'),
             lat: 15.8170,
             lng: 102.5990,

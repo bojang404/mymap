@@ -492,6 +492,12 @@ class SupabaseSyncService {
   }
 
   static String _mapMyMapStatusToCourt(String visitStatus, String note) {
+    // 1. Respect explicit `[ผลส่ง: ...]` tag recorded by CourtDeliveryCheckInSheet
+    final tagMatch = RegExp(r'\[ผลส่ง:\s*([^\]]+)\]').firstMatch(note);
+    if (tagMatch != null) {
+      final explicit = tagMatch.group(1)!.trim();
+      if (explicit.isNotEmpty) return explicit;
+    }
     switch (visitStatus) {
       case 'PENDING_VISIT':
         return 'รอส่งหมาย (นำเข้า)';

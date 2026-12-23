@@ -40,6 +40,7 @@ class OfflineRoadRouter {
     'th_east_roads.json.gz',
     'th_west_roads.json.gz',
     'th_south_roads.json.gz',
+    'th_all_highways_roads.json.gz',
   ];
 
   Future<RouteEstimate?> findRoute({
