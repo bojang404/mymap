@@ -1123,7 +1123,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                                   if (path == null || path.isEmpty) return;
                                   final summary = await FullBackupService(widget.db)
                                       .restoreBackupZip(File(path));
-                                  await _load();
+                                  await _loadState();
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
