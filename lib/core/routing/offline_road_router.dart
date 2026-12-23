@@ -65,9 +65,9 @@ class OfflineRoadRouter {
       }
 
       // Build ordered candidate road graphs:
-      // 1) Khon Kaen 26-district detailed pack (if installed)
+      // 1) Installed detailed per-province road graphs (Khon Kaen + any th_prov_*_roads.json.gz)
       // 2) Bundled Khon Kaen 8-district detailed pack
-      // 3) Northeast Thailand (Isan 20-province) highway pack (if installed)
+      // 3) Regional & 77-province cross-region highway packs (if installed)
       final candidates = <Uint8List>[];
       Directory? packsDir;
       try {
@@ -84,6 +84,24 @@ class OfflineRoadRouter {
       }
 
       await tryAddFile(provinceAddonFileName);
+      if (packsDir != null && await packsDir.exists()) {
+        try {
+          final provFiles = packsDir
+              .listSync()
+              .whereType<File>()
+              .where((f) {
+                final name = p.basename(f.path);
+                return name.startsWith('th_prov_') && name.endsWith('_roads.json.gz');
+              })
+              .toList()
+            ..sort((a, b) => a.path.compareTo(b.path));
+          for (final pf in provFiles) {
+            if (await pf.length() > 1000) {
+              candidates.add(await pf.readAsBytes());
+            }
+          }
+        } catch (_) {}
+      }
       try {
         final data = await rootBundle.load(assetPath);
         candidates.add(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));

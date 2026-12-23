@@ -48,6 +48,40 @@ class RoadGraphPackSpec {
   final String installedSuffix;
 }
 
+class ProvinceRoadPackSpec {
+  const ProvinceRoadPackSpec({
+    required this.pcode,
+    required this.region,
+    required this.nameTh,
+    required this.nameEn,
+    required this.fileName,
+    required this.sizeBytes,
+    required this.bounds,
+  });
+
+  final String pcode;
+  final String region;
+  final String nameTh;
+  final String nameEn;
+  final String fileName;
+  final int sizeBytes;
+  final List<double> bounds; // [south, west, north, east]
+
+  double get sizeMb => sizeBytes / (1024 * 1024);
+
+  factory ProvinceRoadPackSpec.fromJson(Map<String, dynamic> json) {
+    return ProvinceRoadPackSpec(
+      pcode: json['pcode'].toString(),
+      region: json['region'].toString(),
+      nameTh: json['name_th'].toString(),
+      nameEn: json['name_en'].toString(),
+      fileName: json['file_name'].toString(),
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+      bounds: (json['bounds'] as List).map((e) => (e as num).toDouble()).toList(growable: false),
+    );
+  }
+}
+
 class BoundaryPackSpec {
   const BoundaryPackSpec({
     required this.id,
@@ -175,6 +209,7 @@ class MapPackManager {
             );
 
   static const String catalogAssetPath = 'assets/map_packs/pack_catalog.json';
+  static const String provinceRoadsCatalogAssetPath = 'assets/map_packs/province_roads_catalog.json';
   static const String bundledCoreAssetPath = 'assets/map_packs/kk_8districts.mbtiles';
   static const String bundledFontStack = 'Noto Sans Regular';
   static const List<String> bundledFontRanges = ['0-255.pbf', '3584-3839.pbf'];
@@ -299,6 +334,14 @@ class MapPackManager {
   ];
   static const List<PoiPackSpec> poiPackCatalog = [
     PoiPackSpec(
+      id: 'poi_th_all_villages',
+      fileName: 'th_all_villages.json.gz',
+      idPrefix: 'thv_',
+      titleTh: 'พิกัดหมู่บ้านและชุมชนทั่วไทย (33,341 แห่ง · 77 จังหวัด)',
+      descriptionTh: 'หมู่บ้าน/ชุมชนพร้อมชื่อ ตำบล อำเภอ จังหวัด ครบทั้ง 77 จังหวัด (~1.4 MB) ค้นหาและปักหมุดได้ทั่วประเทศ',
+      pointCountLabel: '33,341 หมู่บ้าน ทั่วไทย',
+    ),
+    PoiPackSpec(
       id: 'poi_th_all',
       fileName: 'th_all_pois.json.gz',
       idPrefix: 'reg_all_',
@@ -365,6 +408,7 @@ class MapPackManager {
   final Directory? _baseDirOverride;
   final Dio _dio;
   List<MapPackSpec>? _catalogCache;
+  List<ProvinceRoadPackSpec>? _provinceRoadCatalogCache;
 
   Future<int> updateCoreLandmarksOnline() {
     return PlaceLandmarkSeeder(_db).updateCoreFromGitHub(dio: _dio);
@@ -674,6 +718,50 @@ class MapPackManager {
     }
     return result;
   }
+
+  Future<List<ProvinceRoadPackSpec>> loadProvinceRoadCatalog({String? rawJsonOverride}) async {
+    if (_provinceRoadCatalogCache != null && rawJsonOverride == null) {
+      return _provinceRoadCatalogCache!;
+    }
+    try {
+      final raw = rawJsonOverride ?? await rootBundle.loadString(provinceRoadsCatalogAssetPath);
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final list = (decoded['provinces'] as List)
+          .map((e) => ProvinceRoadPackSpec.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(growable: false);
+      if (rawJsonOverride == null) _provinceRoadCatalogCache = list;
+      return list;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<Map<String, ({bool installed, int sizeBytes})>> getAllProvinceRoadStatuses({
+    String? rawJsonOverride,
+  }) async {
+    final catalog = await loadProvinceRoadCatalog(rawJsonOverride: rawJsonOverride);
+    final result = <String, ({bool installed, int sizeBytes})>{};
+    for (final spec in catalog) {
+      result[spec.pcode] = await getAddonFileStatus(spec.fileName);
+    }
+    return result;
+  }
+
+  Future<File> downloadProvinceRoadPack(
+    ProvinceRoadPackSpec spec, {
+    required String baseUrl,
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) =>
+      downloadAddonFile(
+        spec.fileName,
+        baseUrl: baseUrl,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+
+  Future<void> deleteProvinceRoadPack(ProvinceRoadPackSpec spec) =>
+      deleteAddonFile(spec.fileName);
 
   Future<File> downloadRoadGraphPack(
     RoadGraphPackSpec spec, {

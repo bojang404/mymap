@@ -24,6 +24,10 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   String _baseUrl = '';
   bool _highRamMode = false;
   Map<String, ({bool installed, int sizeBytes})> _roadPackStatuses = const {};
+  List<ProvinceRoadPackSpec> _provinceRoadSpecs = const [];
+  Map<String, ({bool installed, int sizeBytes})> _provinceRoadStatuses = const {};
+  String _provinceRegionFilter = 'all';
+  final TextEditingController _provinceSearchCtrl = TextEditingController();
   Map<String, ({bool installed, int sizeBytes})> _boundaryPackStatuses = const {};
   Map<String, ({bool installed, int sizeBytes})> _poiPackStatuses = const {};
   bool _offlineSatInstalled = false;
@@ -49,6 +53,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   @override
   void dispose() {
     _cancelToken?.cancel();
+    _provinceSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -59,6 +64,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final url = await widget.manager.getPacksBaseUrl();
       final highRam = await widget.manager.loadHighRamMode();
       final roadStatuses = await widget.manager.getAllRoadGraphPackStatuses();
+      final provSpecs = await widget.manager.loadProvinceRoadCatalog();
+      final provStatuses = await widget.manager.getAllProvinceRoadStatuses();
       final boundaryStatuses = await widget.manager.getAllBoundaryPackStatuses();
       final poiStatuses = await widget.manager.getAllPoiPackStatuses();
       final offlineSatStatus = await widget.manager.getOfflineSatelliteStatus();
@@ -78,6 +85,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _baseUrl = url;
           _highRamMode = highRam;
           _roadPackStatuses = roadStatuses;
+          _provinceRoadSpecs = provSpecs;
+          _provinceRoadStatuses = provStatuses;
           _boundaryPackStatuses = boundaryStatuses;
           _poiPackStatuses = poiStatuses;
           _offlineSatInstalled = offlineSatStatus.installed;
@@ -416,6 +425,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                       },
                     );
                   }),
+                  if (_provinceRoadSpecs.isNotEmpty) _buildProvinceRoadSelectorCard(context),
                   const SizedBox(height: 8),
                   _sectionHeader(context, 'เส้นแบ่งเขตอำเภอ/ตำบล (จ.ขอนแก่น / 6 ภาคของไทย)'),
                   ...MapPackManager.boundaryPackCatalog.map((spec) {
@@ -627,6 +637,199 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
       child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+    );
+  }
+
+  static const Map<String, String> _regionLabels = {
+    'all': 'ทั้งหมด',
+    'installed': 'ติดตั้งแล้ว',
+    'th_northeast': 'อีสาน',
+    'th_north': 'เหนือ',
+    'th_central': 'กลาง',
+    'th_east': 'ตะวันออก',
+    'th_west': 'ตะวันตก',
+    'th_south': 'ใต้',
+  };
+
+  Widget _buildProvinceRoadSelectorCard(BuildContext context) {
+    final installedCount =
+        _provinceRoadStatuses.values.where((st) => st.installed).length;
+    final query = _provinceSearchCtrl.text.trim().toLowerCase();
+    final filtered = _provinceRoadSpecs.where((spec) {
+      if (_provinceRegionFilter == 'installed') {
+        if (!(_provinceRoadStatuses[spec.pcode]?.installed ?? false)) return false;
+      } else if (_provinceRegionFilter != 'all' && spec.region != _provinceRegionFilter) {
+        return false;
+      }
+      if (query.isNotEmpty) {
+        return spec.nameTh.toLowerCase().contains(query) ||
+            spec.nameEn.toLowerCase().contains(query) ||
+            spec.pcode.toLowerCase().contains(query);
+      }
+      return true;
+    }).toList(growable: false);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ExpansionTile(
+        leading: const Icon(Icons.alt_route),
+        title: const Text('กราฟถนนละเอียดรายจังหวัด (77 จังหวัด)'),
+        subtitle: Text(
+          'ติดตั้งแล้ว $installedCount / ${_provinceRoadSpecs.length} จังหวัด · ระดับซอย/หมู่บ้าน เลือกโหลดเฉพาะจังหวัดที่วิ่งงาน',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: [
+          TextField(
+            controller: _provinceSearchCtrl,
+            decoration: InputDecoration(
+              hintText: 'ค้นหาจังหวัด เช่น เชียงใหม่, ชลบุรี, ภูเก็ต...',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: query.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      onPressed: () {
+                        _provinceSearchCtrl.clear();
+                        setState(() {});
+                      },
+                    )
+                  : null,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: _regionLabels.entries.map((entry) {
+                final selected = _provinceRegionFilter == entry.key;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(entry.value, style: const TextStyle(fontSize: 12)),
+                    selected: selected,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _provinceRegionFilter = entry.key),
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (filtered.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('ไม่พบจังหวัดที่ตรงกับเงื่อนไข'),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (ctx, i) {
+                  final spec = filtered[i];
+                  final st = _provinceRoadStatuses[spec.pcode] ??
+                      (installed: false, sizeBytes: 0);
+                  final packId = '__prov_${spec.pcode}__';
+                  final isDownloading = _downloadingPackId == packId;
+                  final progress = (_totalBytes > 0)
+                      ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0)
+                      : null;
+                  final displayMb = st.installed && st.sizeBytes > 0
+                      ? st.sizeBytes / (1024 * 1024)
+                      : spec.sizeMb;
+                  final regLabel = _regionLabels[spec.region] ?? spec.region;
+
+                  return ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    title: Text(
+                      'จ.${spec.nameTh}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: isDownloading
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                LinearProgressIndicator(value: progress),
+                                const SizedBox(height: 2),
+                                Text(
+                                  progress != null
+                                      ? 'กำลังดาวน์โหลด ${(progress * 100).toStringAsFixed(0)}%'
+                                      : 'กำลังดาวน์โหลด...',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Text(
+                            st.installed
+                                ? 'ติดตั้งแล้ว · ${displayMb.toStringAsFixed(1)} MB · ภาค$regLabel'
+                                : 'ภาค$regLabel · ~${displayMb.toStringAsFixed(1)} MB',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: st.installed ? const Color(0xFF880E4F) : null,
+                            ),
+                          ),
+                    trailing: isDownloading
+                        ? IconButton(
+                            tooltip: 'ยกเลิก',
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () => _cancelToken?.cancel(),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (st.installed)
+                                IconButton(
+                                  tooltip: 'ลบ',
+                                  icon: const Icon(Icons.delete_outline, size: 20),
+                                  onPressed: _downloadingPackId != null
+                                      ? null
+                                      : () async {
+                                          await widget.manager.deleteProvinceRoadPack(spec);
+                                          _changed = true;
+                                          await _reload(fetchManifest: false);
+                                        },
+                                ),
+                              IconButton(
+                                tooltip: st.installed ? 'อัปเดต' : 'ดาวน์โหลด',
+                                icon: Icon(
+                                  st.installed
+                                      ? Icons.refresh
+                                      : Icons.download_for_offline_outlined,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                onPressed: _downloadingPackId != null
+                                    ? null
+                                    : () => _downloadCustomAddon(
+                                          packId: packId,
+                                          successMessage:
+                                              'ติดตั้งกราฟถนนละเอียด จ.${spec.nameTh} แล้ว',
+                                          action: (url, onProg, token) =>
+                                              widget.manager.downloadProvinceRoadPack(
+                                            spec,
+                                            baseUrl: url,
+                                            onProgress: onProg,
+                                            cancelToken: token,
+                                          ),
+                                        ),
+                              ),
+                            ],
+                          ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 
