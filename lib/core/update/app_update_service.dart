@@ -34,7 +34,7 @@ class AppUpdateService {
               ),
             );
 
-  static const String defaultCurrentVersion = '1.2.1';
+  static const String defaultCurrentVersion = '1.2.2';
   static const String defaultRepo = 'bojang404/mymap';
 
   final Dio _dio;

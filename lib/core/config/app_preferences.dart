@@ -12,6 +12,7 @@ class AppPreferences {
   static const String metaPhotoWatermark = 'pref_photo_watermark';
   static const String metaPoiCategories = 'pref_poi_categories_v1';
   static const String metaThemeMode = 'pref_theme_mode';
+  static const String metaTextScale = 'pref_text_scale';
   static const String metaHomeBaseName = 'pref_home_base_name';
   static const String metaHomeBaseLat = 'pref_home_base_lat';
   static const String metaHomeBaseLng = 'pref_home_base_lng';
@@ -23,6 +24,9 @@ class AppPreferences {
 
   /// Reactive app theme mode (`system`, `light`, or `dark`).
   static final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier(ThemeMode.system);
+
+  /// Reactive in-app text scale (`1.0` = normal, `1.15` = large, `1.30` = extra large).
+  static final ValueNotifier<double> textScaleNotifier = ValueNotifier(1.0);
 
   static const Set<String> defaultPoiCategories = {
     'government',
@@ -86,6 +90,10 @@ class AppPreferences {
       'dark' => ThemeMode.dark,
       _ => ThemeMode.system,
     };
+    final ts = double.tryParse((await db.getSyncMeta(metaTextScale)) ?? '');
+    if (ts != null && ts >= 0.85 && ts <= 1.5) {
+      textScaleNotifier.value = ts;
+    }
     final hbName = (await db.getSyncMeta(metaHomeBaseName))?.trim();
     if (hbName != null && hbName.isNotEmpty) homeBaseName = hbName;
     final hbLat = double.tryParse((await db.getSyncMeta(metaHomeBaseLat)) ?? '');
@@ -129,6 +137,12 @@ class AppPreferences {
       ThemeMode.system => 'system',
     };
     await db.setSyncMeta(metaThemeMode, raw);
+  }
+
+  static Future<void> setTextScale(AppDatabase db, double scale) async {
+    final clamped = scale.clamp(0.85, 1.5);
+    textScaleNotifier.value = clamped;
+    await db.setSyncMeta(metaTextScale, clamped.toStringAsFixed(2));
   }
 
   static Future<void> setHomeBase(

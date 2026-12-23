@@ -88,13 +88,25 @@ class _PinMapAppState extends State<PinMapApp> {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: AppPreferences.themeModeNotifier,
-      builder: (context, themeMode, _) => MaterialApp(
-        title: 'MyMap',
-        debugShowCheckedModeBanner: false,
-        themeMode: themeMode,
-        theme: _buildAppTheme(Brightness.light),
-        darkTheme: _buildAppTheme(Brightness.dark),
-        home: HomeShell(db: widget.db),
+      builder: (context, themeMode, _) => ValueListenableBuilder<double>(
+        valueListenable: AppPreferences.textScaleNotifier,
+        builder: (context, textScale, _) => MaterialApp(
+          title: 'MyMap',
+          debugShowCheckedModeBanner: false,
+          themeMode: themeMode,
+          theme: _buildAppTheme(Brightness.light),
+          darkTheme: _buildAppTheme(Brightness.dark),
+          builder: (ctx, child) {
+            final mq = MediaQuery.of(ctx);
+            return MediaQuery(
+              data: mq.copyWith(
+                textScaler: TextScaler.linear(textScale),
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: HomeShell(db: widget.db),
+        ),
       ),
     );
   }

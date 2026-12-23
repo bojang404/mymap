@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
+import '../../core/io/full_backup_service.dart';
 import '../../core/routing/mission_queue_service.dart';
 import '../../core/search/longdo_search_service.dart';
 import '../../core/search/search_history_service.dart';
@@ -817,6 +819,28 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                             onSelectionChanged: (sel) => AppPreferences.setThemeMode(widget.db, sel.first),
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        Text('ขนาดตัวอักษรในแอป (ช่วยให้อ่านง่ายบนรถ)', style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        ValueListenableBuilder<double>(
+                          valueListenable: AppPreferences.textScaleNotifier,
+                          builder: (context, scale, _) {
+                            final current = scale >= 1.25
+                                ? 1.30
+                                : (scale >= 1.10 ? 1.15 : 1.0);
+                            return SegmentedButton<double>(
+                              showSelectedIcon: false,
+                              segments: const [
+                                ButtonSegment(value: 1.0, label: Text('ปกติ')),
+                                ButtonSegment(value: 1.15, label: Text('ใหญ่')),
+                                ButtonSegment(value: 1.30, label: Text('ใหญ่มาก')),
+                              ],
+                              selected: {current},
+                              onSelectionChanged: (sel) =>
+                                  AppPreferences.setTextScale(widget.db, sel.first),
+                            );
+                          },
+                        ),
                         const Divider(height: 20),
                         TextField(
                           controller: _assigneeCtrl,
@@ -1057,6 +1081,69 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
+                            FilledButton.icon(
+                              onPressed: () async {
+                                try {
+                                  final summary = await FullBackupService(widget.db).exportBackupZip();
+                                  if (summary.file != null) {
+                                    await Share.shareXFiles(
+                                      [XFile(summary.file!.path)],
+                                      text:
+                                          'ไฟล์สำรอง MyMap (${summary.pinCount} หมุด, ${summary.photoCount} รูป)',
+                                    );
+                                  }
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'สร้างไฟล์สำรองสำเร็จ (${summary.pinCount} หมุด, ${summary.photoCount} รูป)',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('สำรองข้อมูลไม่สำเร็จ: $e')),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(Icons.archive_outlined, size: 18),
+                              label: const Text('สำรองทั้งเครื่อง (.zip รวมรูป)'),
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: () async {
+                                try {
+                                  final picked = await FilePicker.platform.pickFiles(
+                                    type: FileType.custom,
+                                    allowedExtensions: const ['zip'],
+                                  );
+                                  final path = picked?.files.single.path;
+                                  if (path == null || path.isEmpty) return;
+                                  final summary = await FullBackupService(widget.db)
+                                      .restoreBackupZip(File(path));
+                                  await _load();
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'กู้คืนสำเร็จ: ${summary.pinCount} หมุด, ${summary.photoCount} รูป, ${summary.visitCount} บันทึกเยี่ยม',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('กู้คืนข้อมูลไม่สำเร็จ: $e')),
+                                    );
+                                  }
+                                }
+                              },
+                              icon: const Icon(Icons.restore_outlined, size: 18),
+                              label: const Text('กู้คืนจากไฟล์ (.zip)'),
+                            ),
                             FilledButton.tonalIcon(
                               onPressed: _backupDatabase,
                               icon: const Icon(Icons.backup_outlined, size: 18),
