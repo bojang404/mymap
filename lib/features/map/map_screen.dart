@@ -31,6 +31,7 @@ import '../pins/qr_share_sheet.dart';
 import '../routing/court_delivery_checkin_sheet.dart';
 import '../routing/mission_queue_sheet.dart';
 import '../routing/multi_stop_sheet.dart';
+import 'map_hud_widgets.dart';
 import 'viewport_pin_loader.dart';
 
 class MapFocusRequest {
@@ -141,6 +142,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   InAppNavController? _navController;
   bool _followNavCamera = true;
   bool _headingUpNav = true;
+  double _cameraBearing = 0.0;
+  double _cameraZoom = 12.0;
+  double _cameraLat = 15.8150;
   MapFocusRequest? _lastHandledFocus;
 
   @override
@@ -2708,8 +2712,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           minMaxZoomPreference: MinMaxZoomPreference(6.0, LowRamConfig.effectiveMaxMapZoom),
           trackCameraPosition: true,
           myLocationEnabled: _myLocationEnabled,
+          myLocationRenderMode: MyLocationRenderMode.compass,
           tiltGesturesEnabled: false,
-          rotateGesturesEnabled: false,
+          rotateGesturesEnabled: true,
           onMapCreated: _onMapCreated,
           onStyleLoadedCallback: () async {
             await _loader?.initializeLayers();
@@ -2732,7 +2737,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           },
           onCameraIdle: () {
             _loader?.onCameraIdle();
-            final target = _controller?.cameraPosition?.target;
+            final cam = _controller?.cameraPosition;
+            final target = cam?.target;
+            if (cam != null && mounted) {
+              final nextBearing = cam.bearing;
+              final nextZoom = cam.zoom;
+              final nextLat = cam.target.latitude;
+              if ((nextBearing - _cameraBearing).abs() > 0.5 ||
+                  (nextZoom - _cameraZoom).abs() > 0.05 ||
+                  (nextLat - _cameraLat).abs() > 0.1) {
+                setState(() {
+                  _cameraBearing = nextBearing;
+                  _cameraZoom = nextZoom;
+                  _cameraLat = nextLat;
+                });
+              }
+            }
             if (target != null) {
               unawaited(_checkSuggestedMapPack(target));
               if (_crosshairMode && mounted) {
@@ -3557,6 +3577,40 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
         ] else ...[
           // Bottom row: legend pill on left + My Location & Pin FABs on right (never overlaps)
+          Positioned(
+            top: 132,
+            right: 12,
+            child: SafeArea(
+              child: MapNorthCompassButton(
+                bearingDegrees: _cameraBearing,
+                onResetNorth: () {
+                  HapticFeedback.selectionClick();
+                  final cam = _controller?.cameraPosition;
+                  if (cam != null) {
+                    _controller?.animateCamera(
+                      CameraUpdate.newCameraPosition(
+                        CameraPosition(
+                          target: cam.target,
+                          zoom: cam.zoom,
+                          bearing: 0,
+                        ),
+                      ),
+                    );
+                    setState(() => _cameraBearing = 0);
+                  }
+                },
+              ),
+            ),
+          ),
+          if (_navController == null && _activeRoute == null && !_routing)
+            Positioned(
+              left: 12,
+              bottom: 66,
+              child: MapScaleBar(
+                zoom: _cameraZoom,
+                latitude: _cameraLat,
+              ),
+            ),
           Positioned(
             left: 12,
             right: 16,

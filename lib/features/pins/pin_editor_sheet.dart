@@ -941,9 +941,58 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
                   ),
                   if (_gpsAccuracy != null) ...[
                     const SizedBox(width: 8),
-                    Text(
-                      'ความแม่นยำ ±${_gpsAccuracy!.toStringAsFixed(1)} ม.',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Flexible(
+                      child: Builder(
+                        builder: (ctx) {
+                          final acc = _gpsAccuracy!;
+                          final Color bg;
+                          final Color fg;
+                          final String label;
+                          final IconData icon;
+                          if (acc <= 10.0) {
+                            bg = const Color(0xFFE8F5E9);
+                            fg = const Color(0xFF1B5E20);
+                            label = '±${acc.toStringAsFixed(1)} ม. · แม่นยำมาก';
+                            icon = Icons.gps_fixed;
+                          } else if (acc <= 25.0) {
+                            bg = const Color(0xFFFFF8E1);
+                            fg = const Color(0xFFE65100);
+                            label = '±${acc.toStringAsFixed(0)} ม. · พอใช้';
+                            icon = Icons.gps_not_fixed;
+                          } else {
+                            bg = const Color(0xFFFFEBEE);
+                            fg = const Color(0xFFB71C1C);
+                            label = '±${acc.toStringAsFixed(0)} ม. · คลาดเคลื่อน แนะนำจับใหม่';
+                            icon = Icons.warning_amber_rounded;
+                          }
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: fg.withValues(alpha: 0.35)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(icon, size: 14, color: fg),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    label,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: fg,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ],

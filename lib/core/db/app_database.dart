@@ -99,7 +99,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -170,6 +170,16 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(housePins, housePins.recipientName);
             await m.addColumn(housePins, housePins.recipientRole);
           }
+          if (from < 7) {
+            await customStatement('''
+              CREATE INDEX IF NOT EXISTS idx_place_landmarks_type_lat_lng
+              ON place_landmarks(place_type, lat, lng);
+            ''');
+            await customStatement('''
+              CREATE INDEX IF NOT EXISTS idx_house_pins_lat_lng
+              ON house_pins(lat, lng);
+            ''');
+          }
         },
       );
 
@@ -177,6 +187,10 @@ class AppDatabase extends _$AppDatabase {
     await customStatement('''
       CREATE INDEX IF NOT EXISTS idx_place_landmarks_lat_lng
       ON place_landmarks(lat, lng);
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_place_landmarks_type_lat_lng
+      ON place_landmarks(place_type, lat, lng);
     ''');
     await customStatement('''
       CREATE VIRTUAL TABLE IF NOT EXISTS place_landmarks_fts USING fts5(

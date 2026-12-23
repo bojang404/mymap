@@ -43,6 +43,61 @@ class OfflineRoadRouter {
     'th_all_highways_roads.json.gz',
   ];
 
+  static const Map<String, List<double>> knownPackBounds = {
+    'kk_8districts_roads.json.gz': [15.58, 102.25, 16.22, 102.98],
+    'kk_province_roads.json.gz': [15.55, 101.70, 17.15, 103.20],
+    'th_northeast_roads.json.gz': [14.10, 100.80, 18.50, 105.70],
+    'th_north_roads.json.gz': [15.00, 97.30, 20.50, 101.40],
+    'th_central_roads.json.gz': [13.30, 99.40, 16.20, 101.55],
+    'th_east_roads.json.gz': [11.55, 100.80, 14.35, 102.95],
+    'th_west_roads.json.gz': [10.95, 98.15, 17.55, 100.25],
+    'th_south_roads.json.gz': [5.60, 98.10, 11.10, 102.15],
+    'th_all_highways_roads.json.gz': [5.55, 97.30, 20.55, 105.75],
+  };
+
+  static Map<String, List<double>>? _provinceBoundsCache;
+
+  static bool boundsCoverRoute(
+    List<double> bounds,
+    double fromLat,
+    double fromLng,
+    double toLat,
+    double toLng,
+  ) {
+    if (bounds.length < 4) return true;
+    final south = bounds[0] - 0.05;
+    final west = bounds[1] - 0.05;
+    final north = bounds[2] + 0.05;
+    final east = bounds[3] + 0.05;
+    return fromLat >= south &&
+        fromLat <= north &&
+        fromLng >= west &&
+        fromLng <= east &&
+        toLat >= south &&
+        toLat <= north &&
+        toLng >= west &&
+        toLng <= east;
+  }
+
+  Future<Map<String, List<double>>> _loadProvinceBounds() async {
+    if (_provinceBoundsCache != null) return _provinceBoundsCache!;
+    final map = <String, List<double>>{};
+    try {
+      final raw = await rootBundle.loadString('assets/map_packs/province_roads_catalog.json');
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      for (final item in (decoded['provinces'] as List?) ?? const []) {
+        if (item is! Map) continue;
+        final fn = item['file_name']?.toString() ?? '';
+        final b = item['bounds'];
+        if (fn.isNotEmpty && b is List && b.length >= 4) {
+          map[fn] = b.map((e) => (e as num).toDouble()).toList(growable: false);
+        }
+      }
+    } catch (_) {}
+    _provinceBoundsCache = map;
+    return map;
+  }
+
   Future<RouteEstimate?> findRoute({
     required double fromLat,
     required double fromLng,
@@ -64,26 +119,38 @@ class OfflineRoadRouter {
         );
       }
 
-      // Build ordered candidate road graphs:
-      // 1) Installed detailed per-province road graphs (Khon Kaen + any th_prov_*_roads.json.gz)
-      // 2) Bundled Khon Kaen 8-district detailed pack
-      // 3) Regional & 77-province cross-region highway packs (if installed)
-      final candidates = <Uint8List>[];
+      // Lazy, bounds-filtered candidate road graph loaders so we NEVER read
+      // irrelevant province/regional graphs into RAM on low-memory devices.
+      final provBounds = await _loadProvinceBounds();
+      bool matchesBounds(String fileName) {
+        final b = provBounds[fileName] ?? knownPackBounds[fileName];
+        if (b == null) return true;
+        return boundsCoverRoute(b, fromLat, fromLng, toLat, toLng);
+      }
+
       Directory? packsDir;
       try {
         final docs = await getApplicationDocumentsDirectory();
         packsDir = Directory(p.join(docs.path, 'map_packs'));
       } catch (_) {}
 
-      Future<void> tryAddFile(String name) async {
-        if (packsDir == null) return;
+      final candidateLoaders = <Future<Uint8List?> Function()>[];
+
+      void queueFileIfCovers(String name) {
+        if (packsDir == null || !matchesBounds(name)) return;
         final f = File(p.join(packsDir.path, name));
-        if (await f.exists() && await f.length() > 1000) {
-          candidates.add(await f.readAsBytes());
-        }
+        candidateLoaders.add(() async {
+          if (await f.exists() && await f.length() > 1000) {
+            return f.readAsBytes();
+          }
+          return null;
+        });
       }
 
-      await tryAddFile(provinceAddonFileName);
+      // 1) Khon Kaen 26-district detailed pack
+      queueFileIfCovers(provinceAddonFileName);
+
+      // 2) Installed per-province detailed road graphs (th_prov_*_roads.json.gz)
       if (packsDir != null && await packsDir.exists()) {
         try {
           final provFiles = packsDir
@@ -96,21 +163,36 @@ class OfflineRoadRouter {
               .toList()
             ..sort((a, b) => a.path.compareTo(b.path));
           for (final pf in provFiles) {
-            if (await pf.length() > 1000) {
-              candidates.add(await pf.readAsBytes());
-            }
+            final name = p.basename(pf.path);
+            if (!matchesBounds(name)) continue;
+            candidateLoaders.add(() async {
+              if (await pf.length() > 1000) return pf.readAsBytes();
+              return null;
+            });
           }
         } catch (_) {}
       }
-      try {
-        final data = await rootBundle.load(assetPath);
-        candidates.add(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-      } catch (_) {}
-      for (final fileName in regionalAddonFileNames) {
-        await tryAddFile(fileName);
+
+      // 3) Bundled Khon Kaen 8-district detailed pack
+      if (matchesBounds('kk_8districts_roads.json.gz')) {
+        candidateLoaders.add(() async {
+          try {
+            final data = await rootBundle.load(assetPath);
+            return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+          } catch (_) {
+            return null;
+          }
+        });
       }
 
-      for (final bytes in candidates) {
+      // 4) Regional & 77-province cross-region highway packs
+      for (final fileName in regionalAddonFileNames) {
+        queueFileIfCovers(fileName);
+      }
+
+      for (final loadBytes in candidateLoaders) {
+        final bytes = await loadBytes();
+        if (bytes == null) continue;
         final result = await compute(
           _solveOfflineRouteInIsolate,
           _OfflineRouteRequest(

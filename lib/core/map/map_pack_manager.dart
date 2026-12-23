@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -655,24 +656,17 @@ class MapPackManager {
       cancelToken: cancelToken,
     );
     final gzBytes = await file.readAsBytes();
-    final rawJson = utf8.decode(gzip.decode(gzBytes));
-    final list = jsonDecode(rawJson) as List;
+    final rows = await compute(_decodePoiPackInIsolate, gzBytes);
     final companions = <PlaceLandmarksCompanion>[];
-    for (final item in list) {
-      if (item is! Map) continue;
-      final id = item['id']?.toString() ?? '';
-      final name = item['name']?.toString() ?? '';
-      final lat = (item['lat'] as num?)?.toDouble();
-      final lng = (item['lng'] as num?)?.toDouble();
-      if (id.isEmpty || name.isEmpty || lat == null || lng == null) continue;
+    for (final item in rows) {
       companions.add(
         PlaceLandmarksCompanion.insert(
-          id: id,
-          name: name,
-          nameEn: Value(item['name_en']?.toString() ?? ''),
-          placeType: Value(item['place_type']?.toString() ?? 'village'),
-          lat: lat,
-          lng: lng,
+          id: item.id,
+          name: item.name,
+          nameEn: Value(item.nameEn),
+          placeType: Value(item.placeType),
+          lat: item.lat,
+          lng: item.lng,
         ),
       );
     }
@@ -680,6 +674,8 @@ class MapPackManager {
     for (var i = 0; i < companions.length; i += chunkSize) {
       final end = (i + chunkSize < companions.length) ? i + chunkSize : companions.length;
       await _db.seedLandmarksBatch(companions.sublist(i, end));
+      // Yield to UI event loop between chunks so progress indicators never freeze.
+      await Future<void>.delayed(Duration.zero);
     }
     return companions.length;
   }
@@ -1250,4 +1246,47 @@ class MapPackManager {
     layer['paint'] = paint;
     return layer;
   }
+}
+
+class _ParsedPoiRow {
+  const _ParsedPoiRow({
+    required this.id,
+    required this.name,
+    required this.nameEn,
+    required this.placeType,
+    required this.lat,
+    required this.lng,
+  });
+
+  final String id;
+  final String name;
+  final String nameEn;
+  final String placeType;
+  final double lat;
+  final double lng;
+}
+
+List<_ParsedPoiRow> _decodePoiPackInIsolate(Uint8List gzBytes) {
+  final rawJson = utf8.decode(gzip.decode(gzBytes));
+  final list = jsonDecode(rawJson) as List<dynamic>;
+  final out = <_ParsedPoiRow>[];
+  for (final item in list) {
+    if (item is! Map) continue;
+    final id = item['id']?.toString() ?? '';
+    final name = item['name']?.toString() ?? '';
+    final lat = (item['lat'] as num?)?.toDouble();
+    final lng = (item['lng'] as num?)?.toDouble();
+    if (id.isEmpty || name.isEmpty || lat == null || lng == null) continue;
+    out.add(
+      _ParsedPoiRow(
+        id: id,
+        name: name,
+        nameEn: item['name_en']?.toString() ?? '',
+        placeType: item['place_type']?.toString() ?? 'village',
+        lat: lat,
+        lng: lng,
+      ),
+    );
+  }
+  return out;
 }

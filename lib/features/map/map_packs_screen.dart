@@ -27,6 +27,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   List<ProvinceRoadPackSpec> _provinceRoadSpecs = const [];
   Map<String, ({bool installed, int sizeBytes})> _provinceRoadStatuses = const {};
   String _provinceRegionFilter = 'all';
+  String _packCategoryFilter = 'all'; // 'all', 'maps', 'roads', 'pois', 'extra'
   final TextEditingController _provinceSearchCtrl = TextEditingController();
   Map<String, ({bool installed, int sizeBytes})> _boundaryPackStatuses = const {};
   Map<String, ({bool installed, int sizeBytes})> _poiPackStatuses = const {};
@@ -382,6 +383,11 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  _buildStorageSummaryCard(context),
+                  const SizedBox(height: 8),
+                  _buildCategoryFilterBar(context),
+                  const SizedBox(height: 8),
+                  if (_packCategoryFilter == 'all' || _packCategoryFilter == 'extra') ...[
                   _sectionHeader(context, 'แพ็คเสริมสำหรับเครื่องสเปกสูง (RAM 6 GB+)'),
                   Card(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -397,7 +403,9 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  _sectionHeader(context, 'กราฟถนนนำทางออฟไลน์ (จ.ขอนแก่น / 6 ภาคของไทย)'),
+                  ],
+                  if (_packCategoryFilter == 'all' || _packCategoryFilter == 'roads') ...[
+                  _sectionHeader(context, 'กราฟถนนนำทางออฟไลน์ (จ.ขอนแก่น / 6 ภาค / 77 จังหวัด)'),
                   ...MapPackManager.roadGraphPackCatalog.map((spec) {
                     final st = _roadPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
                     return _buildAddonCard(
@@ -427,6 +435,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   }),
                   if (_provinceRoadSpecs.isNotEmpty) _buildProvinceRoadSelectorCard(context),
                   const SizedBox(height: 8),
+                  ],
+                  if (_packCategoryFilter == 'all' || _packCategoryFilter == 'extra') ...[
                   _sectionHeader(context, 'เส้นแบ่งเขตอำเภอ/ตำบล (จ.ขอนแก่น / 6 ภาคของไทย)'),
                   ...MapPackManager.boundaryPackCatalog.map((spec) {
                     final st = _boundaryPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
@@ -504,6 +514,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     },
                   ),
                   const SizedBox(height: 8),
+                  ],
+                  if (_packCategoryFilter == 'all' || _packCategoryFilter == 'pois') ...[
                   _sectionHeader(context, 'แพ็คจุดพิกัดหมู่บ้าน & สถานที่สำคัญ (รายภาค / ทั้งประเทศ)'),
                   Card(
                     margin: const EdgeInsets.only(bottom: 10),
@@ -619,6 +631,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                       },
                     );
                   }),
+                  ],
+                  if (_packCategoryFilter == 'all' || _packCategoryFilter == 'maps') ...[
                   _sectionHeader(context, 'แพ็คหลัก (Core Pack)'),
                   ...core.map(_buildPackCard),
                   const SizedBox(height: 12),
@@ -627,6 +641,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   const SizedBox(height: 12),
                   _sectionHeader(context, 'แพ็คเสริม — แผนที่ประเทศไทยแต่ละภาค'),
                   ...regions.map(_buildPackCard),
+                  ],
                 ],
               ),
       ),
@@ -637,6 +652,105 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
       child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+    );
+  }
+
+  Widget _buildStorageSummaryCard(BuildContext context) {
+    var totalBytes = 0;
+    var mapCount = 0;
+    for (final s in _statuses) {
+      if (s.installed) {
+        mapCount++;
+        totalBytes += s.sizeBytes;
+      }
+    }
+    var roadCount = 0;
+    for (final st in _roadPackStatuses.values) {
+      if (st.installed) {
+        roadCount++;
+        totalBytes += st.sizeBytes;
+      }
+    }
+    for (final e in _provinceRoadStatuses.entries) {
+      if (e.key == 'TH40') continue; // Already counted in kk_province_roads
+      if (e.value.installed) {
+        roadCount++;
+        totalBytes += e.value.sizeBytes;
+      }
+    }
+    var poiCount = 0;
+    for (final st in _poiPackStatuses.values) {
+      if (st.installed) {
+        poiCount++;
+        totalBytes += st.sizeBytes;
+      }
+    }
+    for (final st in _boundaryPackStatuses.values) {
+      if (st.installed) totalBytes += st.sizeBytes;
+    }
+    if (_offlineSatInstalled) totalBytes += _offlineSatBytes;
+    if (_offlineSatHdInstalled) totalBytes += _offlineSatHdBytes;
+
+    final totalMb = totalBytes / (1024 * 1024);
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.primaryContainer.withValues(alpha: 0.45),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(Icons.sd_storage_outlined, color: scheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'พื้นที่แพ็คออฟไลน์ในเครื่อง: ${totalMb.toStringAsFixed(1)} MB',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'แผนที่ $mapCount แพ็ค · กราฟนำทาง $roadCount แพ็ค · พิกัดเสริม $poiCount แพ็ค',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryFilterBar(BuildContext context) {
+    const items = <(String id, String label, IconData icon)>[
+      ('all', 'ทั้งหมด', Icons.apps),
+      ('maps', 'แผนที่', Icons.map_outlined),
+      ('roads', 'นำทาง', Icons.alt_route),
+      ('pois', 'พิกัด/หมู่บ้าน', Icons.place_outlined),
+      ('extra', 'ดาวเทียม/เขต', Icons.satellite_alt_outlined),
+    ];
+    return SizedBox(
+      height: 38,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: items.map((item) {
+          final selected = _packCategoryFilter == item.$1;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ChoiceChip(
+              avatar: Icon(item.$3, size: 16),
+              label: Text(item.$2, style: const TextStyle(fontSize: 12.5)),
+              selected: selected,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => setState(() => _packCategoryFilter = item.$1),
+            ),
+          );
+        }).toList(growable: false),
+      ),
     );
   }
 
