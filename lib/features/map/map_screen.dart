@@ -2009,13 +2009,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showMapLongPressSheet(LatLng coords) async {
-    final guess = await widget.db.guessThaiAddressOffline(coords.latitude, coords.longitude);
+    final guess = await widget.db.findNearestVillageAddress(coords.latitude, coords.longitude);
     if (!mounted) return;
     final addrParts = <String>[
-      if (guess.villageName.isNotEmpty) guess.villageName,
-      if (guess.moo.isNotEmpty) 'ม.${guess.moo}',
-      if (guess.subdistrict.isNotEmpty) 'ต.${guess.subdistrict}',
-      if (guess.district.isNotEmpty) 'อ.${guess.district}',
+      if (guess != null && guess.villageName.isNotEmpty) guess.villageName,
+      if (guess != null && guess.moo.isNotEmpty) 'ม.${guess.moo}',
+      if (guess != null && guess.subdistrict.isNotEmpty) 'ต.${guess.subdistrict}',
+      if (guess != null && guess.district.isNotEmpty) 'อ.${guess.district}',
     ];
     final addrLabel = addrParts.isNotEmpty
         ? addrParts.join(' ')
@@ -2074,8 +2074,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       onPressed: () {
                         Navigator.pop(ctx);
                         _navigateDirectlyTo(
-                          lat: coords.latitude,
-                          lng: coords.longitude,
+                          toLat: coords.latitude,
+                          toLng: coords.longitude,
                           label: addrLabel,
                         );
                       },
@@ -2110,7 +2110,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         _mapsIo.shareLocationLink(
                           lat: coords.latitude,
                           lng: coords.longitude,
-                          label: addrLabel,
+                          title: addrLabel,
                         );
                       },
                       icon: const Icon(Icons.share_outlined, size: 18),
