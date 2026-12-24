@@ -2008,9 +2008,44 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
+  String _thaiCardinalDirection(double fromLat, double fromLng, double toLat, double toLng) {
+    final dLat = toLat - fromLat;
+    final dLng = (toLng - fromLng) * cos(fromLat * pi / 180.0);
+    final deg = (atan2(dLng, dLat) * 180.0 / pi + 360.0) % 360.0;
+    const dirs = [
+      'ทิศเหนือ',
+      'ทิศตะวันออกเฉียงเหนือ',
+      'ทิศตะวันออก',
+      'ทิศตะวันออกเฉียงใต้',
+      'ทิศใต้',
+      'ทิศตะวันตกเฉียงใต้',
+      'ทิศตะวันตก',
+      'ทิศตะวันตกเฉียงเหนือ',
+    ];
+    return dirs[((deg + 22.5) ~/ 45) % 8];
+  }
+
   Future<void> _showMapLongPressSheet(LatLng coords) async {
     final guess = await widget.db.findNearestVillageAddress(coords.latitude, coords.longitude);
+    // Check if there is already a saved house pin within ~80m to warn against duplicate pinning
+    final nearbyPins = await widget.db.getPinsInBounds(
+      south: coords.latitude - 0.001,
+      west: coords.longitude - 0.001,
+      north: coords.latitude + 0.001,
+      east: coords.longitude + 0.001,
+      limit: 10,
+    );
+    HousePin? closestPin;
+    var closestPinDistM = double.infinity;
+    for (final p in nearbyPins) {
+      final d = RouteService.haversineKm(coords.latitude, coords.longitude, p.lat, p.lng) * 1000.0;
+      if (d <= 80.0 && d < closestPinDistM) {
+        closestPinDistM = d;
+        closestPin = p;
+      }
+    }
     if (!mounted) return;
+
     final addrParts = <String>[
       if (guess != null && guess.villageName.isNotEmpty) guess.villageName,
       if (guess != null && guess.moo.isNotEmpty) 'ม.${guess.moo}',
@@ -2020,9 +2055,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final addrLabel = addrParts.isNotEmpty
         ? addrParts.join(' ')
         : '${coords.latitude.toStringAsFixed(5)}, ${coords.longitude.toStringAsFixed(5)}';
+    final coordText = '${coords.latitude.toStringAsFixed(6)}, ${coords.longitude.toStringAsFixed(6)}';
+
+    final userPos = _lastGpsPosition;
+    final userDistKm = userPos != null
+        ? RouteService.haversineKm(userPos.latitude, userPos.longitude, coords.latitude, coords.longitude)
+        : null;
+    final userDir = userPos != null
+        ? _thaiCardinalDirection(userPos.latitude, userPos.longitude, coords.latitude, coords.longitude)
+        : null;
+    final baseDistKm = RouteService.haversineKm(
+      AppPreferences.homeBaseLat,
+      AppPreferences.homeBaseLng,
+      coords.latitude,
+      coords.longitude,
+    );
+    String fmtKm(double km) =>
+        km < 1.0 ? '${(km * 1000).round()} ม.' : '${km.toStringAsFixed(1)} กม.';
 
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -2031,6 +2084,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(Icons.push_pin_outlined, color: Theme.of(ctx).colorScheme.primary),
                   const SizedBox(width: 8),
@@ -2046,15 +2100,113 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                                 fontWeight: FontWeight.bold,
                               ),
                         ),
-                        Text(
-                          '${coords.latitude.toStringAsFixed(6)}, ${coords.longitude.toStringAsFixed(6)}',
-                          style: Theme.of(ctx).textTheme.bodySmall,
+                        const SizedBox(height: 2),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: coordText));
+                            HapticFeedback.selectionClick();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                duration: const Duration(seconds: 2),
+                                content: Text('คัดลอกพิกัดแล้ว: $coordText'),
+                              ),
+                            );
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                coordText,
+                                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(ctx).colorScheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.copy, size: 13, color: Theme.of(ctx).colorScheme.primary),
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ),
+                  IconButton(
+                    tooltip: 'คัดลอกที่อยู่ + พิกัด',
+                    icon: const Icon(Icons.content_copy_outlined, size: 20),
+                    onPressed: () {
+                      final full = '$addrLabel ($coordText)';
+                      Clipboard.setData(ClipboardData(text: full));
+                      HapticFeedback.selectionClick();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          duration: Duration(seconds: 2),
+                          content: Text('คัดลอกที่อยู่พร้อมพิกัดแล้ว'),
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (userDistKm != null)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.my_location, size: 14),
+                      label: Text(
+                        'ห่างคุณ ${fmtKm(userDistKm)}${userDir != null ? ' ($userDir)' : ''}',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.account_balance_outlined, size: 14),
+                    label: Text(
+                      'ห่าง${AppPreferences.homeBaseName} ${fmtKm(baseDistKm)}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+              if (closestPin != null) ...[
+                const SizedBox(height: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showPinBottomSheet(closestPin!.id);
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.amber.shade400),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline, size: 18, color: Colors.amber.shade900),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'ใกล้หมุดเดิม: บ้านเลขที่ ${closestPin.houseNo}${closestPin.moo.isNotEmpty ? ' ม.${closestPin.moo}' : ''} (ห่าง ${closestPinDistM.round()} ม.) — แตะเพื่อดู',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.amber.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -2092,17 +2244,75 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     child: OutlinedButton.icon(
                       onPressed: () {
                         Navigator.pop(ctx);
+                        final newStop = MissionStop(
+                          id: 'wp_${DateTime.now().millisecondsSinceEpoch}',
+                          kind: MissionStopKind.waypoint,
+                          label: addrLabel,
+                          subtitle: coordText,
+                          lat: coords.latitude,
+                          lng: coords.longitude,
+                        );
+                        setState(() => _missionQueue = [..._missionQueue, newStop]);
+                        unawaited(_persistMissionQueue());
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            duration: const Duration(seconds: 2),
+                            content: Text('เพิ่ม "$addrLabel" เข้าคิวภารกิจแล้ว (${_missionQueue.length} จุด)'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.playlist_add, size: 18),
+                      label: const Text('เพิ่มในภารกิจ'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _controller?.animateCamera(
+                          CameraUpdate.newLatLngZoom(coords, max(_cameraZoom, 17.0)),
+                        );
+                        await _enterCrosshairMode();
+                      },
+                      icon: const Icon(Icons.gps_fixed, size: 18),
+                      label: const Text('เล็งละเอียด'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
                         _mapsIo.openInGoogleMaps(
                           lat: coords.latitude,
                           lng: coords.longitude,
                           label: addrLabel,
                         );
                       },
-                      icon: const Icon(Icons.map_outlined, size: 18),
-                      label: const Text('เปิด Google Maps'),
+                      icon: const Icon(Icons.map_outlined, size: 17),
+                      label: const Text('Google Maps', style: TextStyle(fontSize: 12)),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _mapsIo.openStreetView(
+                          lat: coords.latitude,
+                          lng: coords.longitude,
+                        );
+                      },
+                      icon: const Icon(Icons.streetview, size: 17),
+                      label: const Text('Street View', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
@@ -2113,8 +2323,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           title: addrLabel,
                         );
                       },
-                      icon: const Icon(Icons.share_outlined, size: 18),
-                      label: const Text('แชร์พิกัด / LINE'),
+                      icon: const Icon(Icons.share_outlined, size: 17),
+                      label: const Text('แชร์', style: TextStyle(fontSize: 12)),
                     ),
                   ),
                 ],
@@ -2830,11 +3040,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     final pendingFocus = widget.focusRequest?.value;
-    final initLat = pendingFocus?.lat ?? _savedCamera?.target.latitude ?? activeStyle.pack.centerLat;
-    final initLng = pendingFocus?.lng ?? _savedCamera?.target.longitude ?? activeStyle.pack.centerLng;
+    final initLat = pendingFocus?.lat ??
+        _savedCamera?.target.latitude ??
+        AppPreferences.lastCameraLat ??
+        activeStyle.pack.centerLat;
+    final initLng = pendingFocus?.lng ??
+        _savedCamera?.target.longitude ??
+        AppPreferences.lastCameraLng ??
+        activeStyle.pack.centerLng;
     final initZoom = min(
-      pendingFocus?.zoom ?? _savedCamera?.zoom ?? activeStyle.pack.defaultZoom,
-      LowRamConfig.maxMapZoom,
+      pendingFocus?.zoom ??
+          _savedCamera?.zoom ??
+          AppPreferences.lastCameraZoom ??
+          activeStyle.pack.defaultZoom,
+      LowRamConfig.effectiveMaxMapZoom,
     );
 
     return Stack(
@@ -2911,6 +3130,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               }
             }
             if (target != null) {
+              if (cam != null) {
+                unawaited(
+                  AppPreferences.setLastCamera(
+                    widget.db,
+                    target.latitude,
+                    target.longitude,
+                    cam.zoom,
+                  ),
+                );
+              }
               unawaited(_checkSuggestedMapPack(target));
               if (_crosshairMode && mounted) {
                 setState(() => _crosshairTarget = target);

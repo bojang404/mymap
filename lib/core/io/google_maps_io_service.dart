@@ -27,6 +27,21 @@ class GoogleMapsIoService {
     return false;
   }
 
+  /// Opens Google Street View (360° street-level panorama) at the given coordinates.
+  Future<bool> openStreetView({
+    required double lat,
+    required double lng,
+  }) async {
+    final nativeUri = Uri.parse('google.streetview:cbll=$lat,$lng');
+    if (await canLaunchUrl(nativeUri)) {
+      return launchUrl(nativeUri, mode: LaunchMode.externalApplication);
+    }
+    final webUri = Uri.parse(
+      'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$lat,$lng',
+    );
+    return launchUrl(webUri, mode: LaunchMode.externalApplication);
+  }
+
   /// Shares a clickable Google Maps location link via Android Share Sheet (e.g. LINE).
   Future<void> shareLocationLink({
     required double lat,

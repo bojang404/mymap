@@ -16,6 +16,12 @@ class AppPreferences {
   static const String metaHomeBaseName = 'pref_home_base_name';
   static const String metaHomeBaseLat = 'pref_home_base_lat';
   static const String metaHomeBaseLng = 'pref_home_base_lng';
+  static const String metaLastCamera = 'pref_last_camera_v1';
+
+  /// Last saved map camera position (restored on next app launch).
+  static double? lastCameraLat;
+  static double? lastCameraLng;
+  static double? lastCameraZoom;
 
   /// Default Home Base (Phol Provincial Court — user customizable in Settings).
   static String homeBaseName = 'ศาลจังหวัดพล';
@@ -102,6 +108,26 @@ class AppPreferences {
       homeBaseLat = hbLat;
       homeBaseLng = hbLng;
     }
+    final camRaw = (await db.getSyncMeta(metaLastCamera))?.trim();
+    if (camRaw != null && camRaw.isNotEmpty) {
+      final parts = camRaw.split(',');
+      if (parts.length == 3) {
+        final clat = double.tryParse(parts[0]);
+        final clng = double.tryParse(parts[1]);
+        final czoom = double.tryParse(parts[2]);
+        if (clat != null &&
+            clng != null &&
+            czoom != null &&
+            clat.abs() <= 90 &&
+            clng.abs() <= 180 &&
+            czoom >= 5.0 &&
+            czoom <= 20.0) {
+          lastCameraLat = clat;
+          lastCameraLng = clng;
+          lastCameraZoom = czoom;
+        }
+      }
+    }
   }
 
   static Future<void> setProximityAlertMeters(AppDatabase db, double meters) async {
@@ -157,5 +183,20 @@ class AppPreferences {
     await db.setSyncMeta(metaHomeBaseName, homeBaseName);
     await db.setSyncMeta(metaHomeBaseLat, lat.toStringAsFixed(6));
     await db.setSyncMeta(metaHomeBaseLng, lng.toStringAsFixed(6));
+  }
+
+  static Future<void> setLastCamera(
+    AppDatabase db,
+    double lat,
+    double lng,
+    double zoom,
+  ) async {
+    lastCameraLat = lat;
+    lastCameraLng = lng;
+    lastCameraZoom = zoom;
+    await db.setSyncMeta(
+      metaLastCamera,
+      '${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)},${zoom.toStringAsFixed(2)}',
+    );
   }
 }
