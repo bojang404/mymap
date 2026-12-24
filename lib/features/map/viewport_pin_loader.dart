@@ -5,6 +5,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
+import 'poi_icon_sprites.dart';
 
 typedef PinSelectedCallback = void Function(String pinId);
 typedef LandmarkSelectedCallback = void Function(String landmarkId);
@@ -178,47 +179,62 @@ class ViewportPinLoader {
       ),
     );
 
-    await _controller.addCircleLayer(
-      poiSourceId,
-      poiCircleLayerId,
-      const CircleLayerProperties(
-        circleColor: [
-          'match',
-          ['get', 'place_type'],
-          'temple',
-          '#f9a825',
-          'school',
-          '#7b1fa2',
-          'fuel',
-          '#e64a19',
-          'hospital',
-          '#c62828',
-          'justice',
-          '#311b92',
-          'government',
-          '#1565c0',
-          'restaurant',
-          '#d84315',
-          'cafe',
-          '#6d4c41',
-          'lodging',
-          '#5e35b1',
-          'auto',
-          '#455a64',
-          'tourism',
-          '#2e7d32',
-          'moo_village',
-          '#00897b',
-          'community',
-          '#00695c',
-          '#00838f',
-        ],
-        circleRadius: 6.0,
-        circleStrokeColor: '#ffffff',
-        circleStrokeWidth: 1.5,
-      ),
-      minzoom: 10.5,
-    );
+    final spritesReady = await PoiIconSprites.registerOnController(_controller);
+    if (spritesReady) {
+      await _controller.addSymbolLayer(
+        poiSourceId,
+        poiCircleLayerId,
+        const SymbolLayerProperties(
+          iconImage: PoiIconSprites.iconMatchExpression,
+          iconSize: 0.62,
+          iconAllowOverlap: false,
+          iconIgnorePlacement: false,
+        ),
+        minzoom: 10.5,
+      );
+    } else {
+      await _controller.addCircleLayer(
+        poiSourceId,
+        poiCircleLayerId,
+        const CircleLayerProperties(
+          circleColor: [
+            'match',
+            ['get', 'place_type'],
+            'temple',
+            '#f9a825',
+            'school',
+            '#7b1fa2',
+            'fuel',
+            '#e64a19',
+            'hospital',
+            '#c62828',
+            'justice',
+            '#311b92',
+            'government',
+            '#1565c0',
+            'restaurant',
+            '#d84315',
+            'cafe',
+            '#6d4c41',
+            'lodging',
+            '#5e35b1',
+            'auto',
+            '#455a64',
+            'tourism',
+            '#2e7d32',
+            'moo_village',
+            '#00897b',
+            'community',
+            '#00695c',
+            '#00838f',
+          ],
+          circleRadius: 6.0,
+          circleStrokeColor: '#ffffff',
+          circleStrokeWidth: 1.5,
+        ),
+        minzoom: 10.5,
+      );
+    }
 
     await _controller.addSymbolLayer(
       poiSourceId,
@@ -227,10 +243,10 @@ class ViewportPinLoader {
         textField: ['get', 'name'],
         textFont: ['Noto Sans Regular'],
         textSize: 10.5,
-        textOffset: [0, 1.2],
+        textOffset: [0, 1.55],
         textColor: '#263238',
         textHaloColor: '#ffffff',
-        textHaloWidth: 1.4,
+        textHaloWidth: 1.5,
         textOptional: true,
       ),
       minzoom: 12.5,

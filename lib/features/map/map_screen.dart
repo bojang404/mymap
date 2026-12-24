@@ -118,6 +118,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   String? _selectedAssignee;
   bool _satelliteMode = false;
   bool _darkMode = false;
+  int _styleEpoch = 0;
   bool _showPois = true;
   Set<String> _enabledPoiCategories = Set<String>.from(AppPreferences.enabledPoiCategories);
   CameraPosition? _savedCamera;
@@ -389,14 +390,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _setMapMode({required bool satellite, required bool dark}) async {
     if (_satelliteMode == satellite && _darkMode == dark) return;
     _savedCamera = _controller?.cameraPosition ?? _savedCamera;
+    final style = await widget.packManager.prepareActiveStyle(
+      satelliteMode: satellite,
+      darkMode: dark,
+      satelliteOnline: !widget.isOffline,
+    );
+    if (!mounted) return;
     _loader?.dispose();
     _loader = null;
     _controller = null;
     setState(() {
       _satelliteMode = satellite;
       _darkMode = dark;
+      _activeStyle = style;
+      _styleEpoch++;
     });
-    await _loadActiveStyle();
   }
 
   String get _mapLayerPillLabel {
@@ -1226,8 +1234,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => _tripDistanceKm = 0.0);
       if (saved != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
           SnackBar(
+            duration: const Duration(seconds: 4),
+            showCloseIcon: true,
             content: Text('บันทึกเส้นทางแล้ว (${saved.distanceKm.toStringAsFixed(2)} กม.)'),
             action: SnackBarAction(
               label: 'ส่งออก GPX',
@@ -1235,9 +1247,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
           ),
         );
+        // Ensure auto-dismiss even on Android devices with accessibility/Vivo SnackBar stickiness.
+        Future<void>.delayed(const Duration(seconds: 5), () {
+          if (mounted) messenger.hideCurrentSnackBar();
+        });
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('หยุดบันทึกเส้นทาง (ยังไม่มีการเคลื่อนที่)')),
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 3),
+            content: Text('หยุดบันทึกเส้นทาง (ยังไม่มีการเคลื่อนที่)'),
+          ),
         );
       }
       return;
@@ -1259,9 +1280,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
     }
     setState(() => _tripDistanceKm = _tripLogService.distanceKm);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('เริ่มบันทึกเส้นทางลงพื้นที่ (Trip Log) แล้ว')),
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 3),
+        content: Text('เริ่มบันทึกเส้นทางลงพื้นที่ (Trip Log) แล้ว'),
+      ),
     );
+    Future<void>.delayed(const Duration(seconds: 4), () {
+      if (mounted) messenger.hideCurrentSnackBar();
+    });
   }
 
   Future<void> _updateCurrentMissionPinToGps() async {
@@ -1977,6 +2006,124 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _locatingGps = false);
     }
+  }
+
+  Future<void> _showMapLongPressSheet(LatLng coords) async {
+    final guess = await widget.db.guessThaiAddressOffline(coords.latitude, coords.longitude);
+    if (!mounted) return;
+    final addrParts = <String>[
+      if (guess.villageName.isNotEmpty) guess.villageName,
+      if (guess.moo.isNotEmpty) 'ม.${guess.moo}',
+      if (guess.subdistrict.isNotEmpty) 'ต.${guess.subdistrict}',
+      if (guess.district.isNotEmpty) 'อ.${guess.district}',
+    ];
+    final addrLabel = addrParts.isNotEmpty
+        ? addrParts.join(' ')
+        : '${coords.latitude.toStringAsFixed(5)}, ${coords.longitude.toStringAsFixed(5)}';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.push_pin_outlined, color: Theme.of(ctx).colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          addrLabel,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                        ),
+                        Text(
+                          '${coords.latitude.toStringAsFixed(6)}, ${coords.longitude.toStringAsFixed(6)}',
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _addPinAtCoords(coords);
+                      },
+                      icon: const Icon(Icons.add_location_alt, size: 18),
+                      label: const Text('ปักหมุดตรงนี้'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _navigateDirectlyTo(
+                          lat: coords.latitude,
+                          lng: coords.longitude,
+                          label: addrLabel,
+                        );
+                      },
+                      icon: const Icon(Icons.navigation, size: 18),
+                      label: const Text('นำทางในแอป'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _mapsIo.openInGoogleMaps(
+                          lat: coords.latitude,
+                          lng: coords.longitude,
+                          label: addrLabel,
+                        );
+                      },
+                      icon: const Icon(Icons.map_outlined, size: 18),
+                      label: const Text('เปิด Google Maps'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _mapsIo.shareLocationLink(
+                          lat: coords.latitude,
+                          lng: coords.longitude,
+                          label: addrLabel,
+                        );
+                      },
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: const Text('แชร์พิกัด / LINE'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _addPinAtCoords(LatLng coords) async {
@@ -2700,7 +2847,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           },
           child: MapLibreMap(
           key: ValueKey(
-            '${activeStyle.pack.id}_${widget.packVersion}_sat${_satelliteMode}'
+            '${activeStyle.pack.id}_${widget.packVersion}_e${_styleEpoch}_sat${_satelliteMode}'
             '${_satelliteMode ? (widget.isOffline ? '_offline' : '_online') : ''}'
             '_dark$_darkMode',
           ),
@@ -2724,6 +2871,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             if (_selectedVisitStatus != null) {
               await _loader?.setVisitStatusFilter(_selectedVisitStatus);
             }
+            if (_selectedDistrict != null ||
+                _selectedSubdistrict != null ||
+                _selectedAssignee != null) {
+              await _loader?.setAdminFilters(
+                district: _selectedDistrict,
+                subdistrict: _selectedSubdistrict,
+                assignee: _selectedAssignee,
+              );
+            }
             if (_showPois) {
               await _loader?.setPoiCategories(_enabledPoiCategories);
               await _loader?.setShowPois(true);
@@ -2731,6 +2887,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             if (_activeRoute != null) {
               await _loader?.setRoutePolyline(_activeRoute!.polyline);
             }
+            await _loader?.refreshNow();
             if (widget.focusRequest?.value != null) {
               unawaited(_onFocusRequested());
             }
@@ -2765,7 +2922,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             _loader?.handleMapClick(point, coords);
           },
           onMapLongClick: (Point<double> point, LatLng coords) {
-            _addPinAtCoords(coords);
+            HapticFeedback.mediumImpact();
+            unawaited(_showMapLongPressSheet(coords));
           },
         ),
         ),

@@ -51,11 +51,40 @@
       "minzoom": 13,
       "layout": {
         "symbol-placement": "line",
-        "text-field": ["coalesce", ["get", "name:th"], ["get", "name"]],
+        "text-field": [
+          "case",
+          ["all", ["has", "ref"], ["has", "name:th"]],
+          ["concat", ["get", "name:th"], " (", ["get", "ref"], ")"],
+          ["all", ["has", "ref"], ["has", "name"]],
+          ["concat", ["get", "name"], " (", ["get", "ref"], ")"],
+          ["coalesce", ["get", "name:th"], ["get", "name"], ["get", "ref"]]
+        ],
         "text-font": ["Noto Sans Regular"],
         "text-size": 11
       },
-      "paint": { "text-color": "#3d3d3d", "text-halo-color": "#ffffff", "text-halo-width": 1.2 }
+      "paint": { "text-color": "#3d3d3d", "text-halo-color": "#ffffff", "text-halo-width": 1.4 }
+    },
+    {
+      "id": "road-shield",
+      "type": "symbol",
+      "source": "osm_local",
+      "source-layer": "transportation_name",
+      "filter": ["all", ["has", "ref"], ["in", "class", "motorway", "trunk", "primary", "secondary"]],
+      "minzoom": 9.5,
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 280,
+        "text-field": ["get", "ref"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": 10.5,
+        "text-rotation-alignment": "viewport",
+        "text-pitch-alignment": "viewport"
+      },
+      "paint": {
+        "text-color": "#0d47a1",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 2.2
+      }
     },
     {
       "id": "place-label",

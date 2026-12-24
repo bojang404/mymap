@@ -105,7 +105,7 @@ void main() {
     expect((bgLayer['paint'] as Map)['background-color'], '#141923');
   });
 
-  test('satellite style uses Esri z19 online with offline fallback, and MBTiles when offline', () async {
+  test('satellite style uses Esri z17 overzoom online with offline fallback, and MBTiles when offline', () async {
     final packsDir = await manager.getPacksDirectory();
     await File(p.join(packsDir.path, 'kk_8districts.mbtiles')).writeAsBytes([1, 2, 3, 4]);
     await File(p.join(packsDir.path, MapPackManager.kk8SatellitePackFileName))
@@ -122,7 +122,7 @@ void main() {
     final onlineSources = onlineJson['sources'] as Map<String, dynamic>;
     final esri = onlineSources['esri_satellite'] as Map<String, dynamic>;
     expect(esri['maxzoom'], MapPackManager.esriSatelliteMaxZoom);
-    expect(esri['maxzoom'], 19);
+    expect(esri['maxzoom'], 17);
     expect(esri['tiles'], [MapPackManager.esriSatelliteTileUrl]);
     expect((onlineSources['satellite_offline_fallback'] as Map)['url'], startsWith('mbtiles://'));
     final onlineLayerIds = (onlineJson['layers'] as List)

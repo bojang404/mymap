@@ -975,7 +975,9 @@ class MapPackManager {
 
   static const String esriSatelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-  static const int esriSatelliteMaxZoom = 19;
+  // Esri rural Thailand tiles are reliable up to z17; setting maxzoom=17 lets
+  // MapLibre smoothly overzoom z17 imagery to z19 without blank tiles.
+  static const int esriSatelliteMaxZoom = 17;
 
   static Map<String, dynamic> _onlineSatelliteSource() => {
         'type': 'raster',
@@ -1035,11 +1037,15 @@ class MapPackManager {
           'type': 'raster',
           'url': 'mbtiles://${offlineSatFile.path}',
           'tileSize': 256,
+          'minzoom': 10,
+          'maxzoom': 15,
         };
         final offlineHdSource = {
           'type': 'raster',
           'url': 'mbtiles://${offlineSatHdFile.path}',
           'tileSize': 256,
+          'minzoom': 16,
+          'maxzoom': 17,
         };
         final useOfflineOnly = (hasOfflineSat || hasOfflineSatHd) && !satelliteOnline;
         if (useOfflineOnly) {
