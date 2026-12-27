@@ -79,9 +79,11 @@ class PdfReportService {
       assigneeFilter: assigneeFilter,
     );
     if (path == null || path.isEmpty) return false;
-    await Share.shareXFiles(
-      [XFile(path, mimeType: 'application/pdf')],
-      text: '$title (${pins.length} รายการ)',
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(path, mimeType: 'application/pdf')],
+        text: '$title (${pins.length} รายการ)',
+      ),
     );
     return true;
   }

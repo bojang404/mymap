@@ -387,6 +387,18 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
+  /// Deletes stale `moo_village` landmark rows and inserts [entries] inside a
+  /// single transaction, so a mid-way failure never leaves the table
+  /// partially emptied (used by core/OTA re-seeding).
+  Future<void> reseedLandmarks(List<PlaceLandmarksCompanion> entries) async {
+    await batch((b) {
+      b.deleteWhere(placeLandmarks, (t) => t.placeType.equals('moo_village'));
+      if (entries.isNotEmpty) {
+        b.insertAllOnConflictUpdate(placeLandmarks, entries);
+      }
+    });
+  }
+
   Future<PlaceLandmark?> getLandmarkById(String id) {
     return (select(placeLandmarks)..where((t) => t.id.equals(id))).getSingleOrNull();
   }

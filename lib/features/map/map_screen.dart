@@ -4294,7 +4294,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 subtitle: const Text('ชื่อผู้รับ, เลขคดี, เอกสาร, พิกัด และลิงก์ Google Maps'),
                 onTap: () async {
                   Navigator.of(ctx).pop();
-                  await Share.share(shareText);
+                  await SharePlus.instance.share(ShareParams(text: shareText));
                 },
               ),
               const Divider(height: 1),
@@ -4343,7 +4343,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       );
                     }
                   }
-                  await Share.shareXFiles([XFile(photoToShare)], text: shareText);
+                  await SharePlus.instance.share(
+                    ShareParams(files: [XFile(photoToShare)], text: shareText),
+                  );
                 },
               ),
             ],

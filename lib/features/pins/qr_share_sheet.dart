@@ -76,6 +76,7 @@ class _QrShareSheetState extends State<QrShareSheet> {
 
   Future<void> _pasteFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
     if (data?.text != null && data!.text!.trim().isNotEmpty) {
       setState(() => _importCtrl.text = data.text!.trim());
     }
@@ -178,9 +179,11 @@ class _QrShareSheetState extends State<QrShareSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: () => Share.share(
-                        _encoded,
-                        subject: 'พิกัด MyMap ($sharedCount หลัง)',
+                      onPressed: () => SharePlus.instance.share(
+                        ShareParams(
+                          text: _encoded,
+                          subject: 'พิกัด MyMap ($sharedCount หลัง)',
+                        ),
                       ),
                       icon: const Icon(Icons.share, size: 18),
                       label: const Text('ส่งให้เพื่อน'),

@@ -81,9 +81,11 @@ class PhotoViewerDialog extends StatelessWidget {
                       style: IconButton.styleFrom(backgroundColor: Colors.black54),
                       color: Colors.white,
                       tooltip: 'แชร์รูปภาพ',
-                      onPressed: () => Share.shareXFiles(
-                        [XFile(photoPath)],
-                        text: title ?? 'รูปถ่ายหน้าบ้าน MyMap',
+                      onPressed: () => SharePlus.instance.share(
+                        ShareParams(
+                          files: [XFile(photoPath)],
+                          text: title ?? 'รูปถ่ายหน้าบ้าน MyMap',
+                        ),
                       ),
                       icon: const Icon(Icons.share_outlined),
                     ),

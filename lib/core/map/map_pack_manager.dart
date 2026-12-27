@@ -682,12 +682,20 @@ class MapPackManager {
 
   Future<void> deletePoiPack(PoiPackSpec spec) async {
     await deleteAddonFile(spec.fileName);
+    // Escape LIKE wildcards: prefixes contain '_' (e.g. 'reg_n_') which would
+    // also match 'reg_ne_...' and wipe other region packs.
+    final escaped = spec.idPrefix
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
     await _db.customStatement(
-      'DELETE FROM place_landmarks WHERE id LIKE ?',
-      ['${spec.idPrefix}%'],
+      r"DELETE FROM place_landmarks WHERE id LIKE ? ESCAPE '\'",
+      ['$escaped%'],
     );
     if (spec.id == 'poi_th_northeast') {
-      await _db.customStatement("DELETE FROM place_landmarks WHERE id LIKE 'isan_%'");
+      await _db.customStatement(
+        r"DELETE FROM place_landmarks WHERE id LIKE 'isan\_%' ESCAPE '\'",
+      );
     }
   }
 

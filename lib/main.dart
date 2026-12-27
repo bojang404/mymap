@@ -257,21 +257,21 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _pickAndImportFile() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['xlsx', 'kmz', 'kml', 'csv'],
     );
-    final path = picked?.files.single.path;
+    final path = picked?.path;
     if (path == null || !mounted) return;
     await _openImportFlow(File(path));
   }
 
   Future<void> _pickAndImportExcelMission() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['xlsx', 'csv'],
     );
-    final path = picked?.files.single.path;
+    final path = picked?.path;
     if (path == null || !mounted) return;
     await _openImportFlow(File(path));
   }

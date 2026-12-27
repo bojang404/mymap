@@ -294,13 +294,16 @@ class SyncService {
       }
 
       final nextCursor = data['next_cursor']?.toString() ?? '';
-      if (nextCursor.isNotEmpty && nextCursor != since) {
+      final cursorAdvanced = nextCursor.isNotEmpty && nextCursor != since;
+      if (cursorAdvanced) {
         since = nextCursor;
         await _db.setSyncMeta(_metaLastPull, since);
       }
 
       final hasMore = data['has_more'] == true;
-      if (!hasMore || records.isEmpty) break;
+      // Also stop when the server keeps saying 'has_more' but the cursor is
+      // not advancing, to avoid an infinite loop hammering the endpoint.
+      if (!hasMore || records.isEmpty || !cursorAdvanced) break;
     }
 
     return totalPulled;

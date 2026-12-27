@@ -92,28 +92,32 @@ class CameraPhotoService {
   }
 
   Future<PickedPhotoResult?> pickPhotoFromGallery() async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.image);
-    final srcPath = picked?.files.single.path;
-    if (srcPath == null || srcPath.isEmpty) return null;
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.image);
+      final srcPath = picked?.path;
+      if (srcPath == null || srcPath.isEmpty) return null;
 
-    final srcFile = File(srcPath);
-    if (!await srcFile.exists()) return null;
-    final bytes = await srcFile.readAsBytes();
-    final gps = ExifGpsParser.extractFromBytes(bytes);
+      final srcFile = File(srcPath);
+      if (!await srcFile.exists()) return null;
+      final bytes = await srcFile.readAsBytes();
+      final gps = ExifGpsParser.extractFromBytes(bytes);
 
-    final docs = await getApplicationDocumentsDirectory();
-    final photoDir = Directory(p.join(docs.path, 'pin_photos'));
-    if (!await photoDir.exists()) {
-      await photoDir.create(recursive: true);
+      final docs = await getApplicationDocumentsDirectory();
+      final photoDir = Directory(p.join(docs.path, 'pin_photos'));
+      if (!await photoDir.exists()) {
+        await photoDir.create(recursive: true);
+      }
+      final ext = p.extension(srcPath).isEmpty ? '.jpg' : p.extension(srcPath);
+      final destPath = p.join(photoDir.path, 'pin_${DateTime.now().millisecondsSinceEpoch}$ext');
+      await File(destPath).writeAsBytes(bytes, flush: true);
+
+      return PickedPhotoResult(
+        savedPath: destPath,
+        lat: gps?.lat,
+        lng: gps?.lng,
+      );
+    } catch (_) {
+      return null;
     }
-    final ext = p.extension(srcPath).isEmpty ? '.jpg' : p.extension(srcPath);
-    final destPath = p.join(photoDir.path, 'pin_${DateTime.now().millisecondsSinceEpoch}$ext');
-    await File(destPath).writeAsBytes(bytes, flush: true);
-
-    return PickedPhotoResult(
-      savedPath: destPath,
-      lat: gps?.lat,
-      lng: gps?.lng,
-    );
   }
 }

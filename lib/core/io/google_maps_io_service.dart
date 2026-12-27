@@ -56,7 +56,7 @@ class GoogleMapsIoService {
       'พิกัด: ${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}',
       url,
     ];
-    await Share.share(lines.join('\n'));
+    await SharePlus.instance.share(ShareParams(text: lines.join('\n')));
   }
 
   /// Builds a Google Maps multi-stop driving URL (supports up to 10 stops).
@@ -159,7 +159,7 @@ class GoogleMapsIoService {
       title: title,
     );
     if (text.isEmpty) return;
-    await Share.share(text);
+    await SharePlus.instance.share(ShareParams(text: text));
   }
 
   (double lat, double lng)? parseCoordsFromUrl(String rawUrl) {
@@ -269,7 +269,9 @@ $placemarks
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/$fileName.kml');
     await file.writeAsString(kml, flush: true);
-    await Share.shareXFiles([XFile(file.path)], text: 'ส่งออกพิกัดบ้านเลขที่ (KML)');
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(file.path)], text: 'ส่งออกพิกัดบ้านเลขที่ (KML)'),
+    );
     return file;
   }
 

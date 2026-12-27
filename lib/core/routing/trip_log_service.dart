@@ -201,9 +201,11 @@ class TripLogService {
     final safeName = 'MyMap_Trip_${trip.startedAt.toLocal().toIso8601String().substring(0, 10)}.gpx';
     final file = File(p.join(dir.path, safeName));
     await file.writeAsString(gpx, flush: true);
-    await Share.shareXFiles(
-      [XFile(file.path, mimeType: 'application/gpx+xml')],
-      text: '${trip.title} — ระยะทาง ${trip.distanceKm.toStringAsFixed(2)} กม.',
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'application/gpx+xml')],
+        text: '${trip.title} — ระยะทาง ${trip.distanceKm.toStringAsFixed(2)} กม.',
+      ),
     );
   }
 

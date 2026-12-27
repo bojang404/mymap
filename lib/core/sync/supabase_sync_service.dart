@@ -51,6 +51,9 @@ class SupabaseSyncService {
   final Dio _dio;
   final Connectivity _connectivity;
 
+  bool _isSyncing = false;
+  bool get isSyncing => _isSyncing;
+
   bool get isConfigured => _supabaseUrl.startsWith('http') && _anonKey.isNotEmpty;
 
   Map<String, String> get _headers => {
@@ -187,7 +190,27 @@ class SupabaseSyncService {
         offline: true,
       );
     }
+    if (_isSyncing) {
+      return const SyncSummary(
+        pushedCount: 0,
+        pulledCount: 0,
+        photosUploaded: 0,
+        conflicts: [],
+        errors: ['SYNC_ALREADY_RUNNING'],
+        offline: false,
+      );
+    }
 
+    _isSyncing = true;
+    try {
+      return await _runSyncCycle(officerFilter, enablePhotoSync);
+    } finally {
+      _isSyncing = false;
+    }
+  }
+
+  /// Push + pull cycle body; guarded by [syncNow] against re-entrance.
+  Future<SyncSummary> _runSyncCycle(String officerFilter, bool enablePhotoSync) async {
     var pushed = 0;
     var pulled = 0;
     var photosUploaded = 0;
@@ -313,9 +336,11 @@ class SupabaseSyncService {
           continue;
         }
 
-        // Never overwrite local unsynced field edits
+        // Never overwrite local unsynced field edits or unresolved conflicts
+        // (same protection as pullDelta in sync_service.dart).
         final existing = await _db.getPinById(id);
-        if (existing != null && existing.syncStatus == 'PENDING') {
+        if (existing != null &&
+            (existing.syncStatus == 'PENDING' || existing.syncStatus == 'CONFLICT')) {
           continue;
         }
 

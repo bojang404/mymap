@@ -492,7 +492,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       final tmp = await getTemporaryDirectory();
       final outFile = File(p.join(tmp.path, 'mymap_backup_$stamp.sqlite'));
       await dbFile.copy(outFile.path);
-      await Share.shareXFiles([XFile(outFile.path)], text: 'สำรองฐานข้อมูล MyMap ($stamp)');
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(outFile.path)],
+          text: 'สำรองฐานข้อมูล MyMap ($stamp)',
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('สำรองข้อมูลไม่สำเร็จ: $e')));
@@ -1086,10 +1091,12 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                                 try {
                                   final summary = await FullBackupService(widget.db).exportBackupZip();
                                   if (summary.file != null) {
-                                    await Share.shareXFiles(
-                                      [XFile(summary.file!.path)],
-                                      text:
-                                          'ไฟล์สำรอง MyMap (${summary.pinCount} หมุด, ${summary.photoCount} รูป)',
+                                    await SharePlus.instance.share(
+                                      ShareParams(
+                                        files: [XFile(summary.file!.path)],
+                                        text:
+                                            'ไฟล์สำรอง MyMap (${summary.pinCount} หมุด, ${summary.photoCount} รูป)',
+                                      ),
                                     );
                                   }
                                   if (context.mounted) {
@@ -1115,11 +1122,11 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                             FilledButton.tonalIcon(
                               onPressed: () async {
                                 try {
-                                  final picked = await FilePicker.platform.pickFiles(
+                                  final picked = await FilePicker.pickFile(
                                     type: FileType.custom,
                                     allowedExtensions: const ['zip'],
                                   );
-                                  final path = picked?.files.single.path;
+                                  final path = picked?.path;
                                   if (path == null || path.isEmpty) return;
                                   final summary = await FullBackupService(widget.db)
                                       .restoreBackupZip(File(path));

@@ -46,8 +46,7 @@ class PlaceLandmarkSeeder {
       throw const FormatException('ข้อมูลพิกัดหลักจาก GitHub ไม่สมบูรณ์');
     }
 
-    await _db.customStatement("DELETE FROM place_landmarks WHERE place_type = 'moo_village'");
-    await _db.seedLandmarksBatch([...placesEntries, ...poisEntries, ...justiceEntries]);
+    await _db.reseedLandmarks([...placesEntries, ...poisEntries, ...justiceEntries]);
     await _db.setSyncMeta(_metaSeedVersion, currentSeedVersion);
     await _db.setSyncMeta(metaCoreOtaUpdatedAt, DateTime.now().toUtc().toIso8601String());
     return placesEntries.length + poisEntries.length + justiceEntries.length;
@@ -74,8 +73,7 @@ class PlaceLandmarkSeeder {
       ..._parseEntries(justiceRaw),
     ];
 
-    await _db.customStatement("DELETE FROM place_landmarks WHERE place_type = 'moo_village'");
-    await _db.seedLandmarksBatch(entries);
+    await _db.reseedLandmarks(entries);
     await _db.setSyncMeta(_metaSeedVersion, currentSeedVersion);
     return _db.countLandmarks();
   }

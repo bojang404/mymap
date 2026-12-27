@@ -218,8 +218,8 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   }
 
   Future<void> _importPack(MapPackStatus status) async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = picked?.files.single.path;
+    final picked = await FilePicker.pickFile(type: FileType.any);
+    final path = picked?.path;
     if (path == null) return;
     if (!path.toLowerCase().endsWith('.mbtiles')) {
       if (mounted) {

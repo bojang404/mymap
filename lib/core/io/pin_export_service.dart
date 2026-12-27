@@ -234,9 +234,11 @@ $placemarks
         await file.writeAsString(buildGeoJson(pins), encoding: utf8, flush: true);
     }
 
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: 'ส่งออกหมุด MyMap (${pins.length} หลัง · ${ext.toUpperCase()})',
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: 'ส่งออกหมุด MyMap (${pins.length} หลัง · ${ext.toUpperCase()})',
+      ),
     );
     return file;
   }
