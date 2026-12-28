@@ -197,6 +197,49 @@ class _HomeShellState extends State<HomeShell> {
           ..where((t) => t.syncStatus.equals('PENDING')))
         .get();
     if (!mounted || pending.isEmpty) return;
+
+    // Auto-sync silently to Court Pin Map (Supabase) when configured
+    final sbKey = (await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseKey))?.trim() ?? '';
+    if (sbKey.isNotEmpty) {
+      setState(() => _syncing = true);
+      try {
+        final savedUrl = await widget.db.getSyncMeta(SupabaseSyncService.metaSupabaseUrl);
+        final sbUrl = (savedUrl != null && savedUrl.isNotEmpty)
+            ? savedUrl
+            : SupabaseSyncService.defaultSupabaseUrl;
+        final filterOfficer =
+            (await widget.db.getSyncMeta(SupabaseSyncService.metaFilterByOfficer)) == 'true';
+        final summary = await SupabaseSyncService(
+          db: widget.db,
+          supabaseUrl: sbUrl,
+          supabaseAnonKey: sbKey,
+        ).syncNow(
+          officerFilter: filterOfficer ? AppPreferences.defaultAssignee.trim() : '',
+          enablePhotoSync: true,
+        );
+        if (!mounted) return;
+        if (summary.pushedCount > 0 || summary.pulledCount > 0) {
+          setState(() => _packVersion++);
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text(
+              summary.errors.isEmpty
+                  ? 'กลับมาออนไลน์แล้ว · ซิงก์อัตโนมัติสำเร็จ (ส่ง ${summary.pushedCount} · ดึง ${summary.pulledCount})'
+                  : 'ซิงก์อัตโนมัติบางส่วน (ส่ง ${summary.pushedCount} · พบปัญหา ${summary.errors.length})',
+            ),
+          ),
+        );
+        return;
+      } catch (_) {
+        // Fall through to manual prompt SnackBar below
+      } finally {
+        if (mounted) setState(() => _syncing = false);
+      }
+    }
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('กลับมาออนไลน์แล้ว · มี ${pending.length} หมุดรอซิงก์'),
@@ -207,6 +250,33 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
     );
+  }
+
+  Future<void> _applyDeepLinkSetup(IncomingSharePayload payload) async {
+    if (payload.setupUrl != null && payload.setupUrl!.isNotEmpty) {
+      await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseUrl, payload.setupUrl!);
+    }
+    if (payload.setupKey != null && payload.setupKey!.isNotEmpty) {
+      await widget.db.setSyncMeta(SupabaseSyncService.metaSupabaseKey, payload.setupKey!);
+      await widget.db.setSyncMeta(SupabaseSyncService.metaPrimaryBackend, 'supabase');
+    }
+    if (payload.setupOfficer != null && payload.setupOfficer!.isNotEmpty) {
+      await AppPreferences.setDefaultAssignee(widget.db, payload.setupOfficer!);
+      await widget.db.setSyncMeta(SupabaseSyncService.metaFilterByOfficer, 'true');
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 4),
+        content: Text(
+          'ตั้งค่าเชื่อมต่อ Court Pin Map อัตโนมัติสำเร็จ'
+          '${payload.setupOfficer != null ? ' (เจ้าหน้าที่: ${payload.setupOfficer})' : ''}',
+        ),
+      ),
+    );
+    if (!_isOffline && payload.setupKey != null && payload.setupKey!.isNotEmpty) {
+      unawaited(_runQuickSync());
+    }
   }
 
   @override
@@ -222,6 +292,10 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
     if (!mounted) return;
+    if (payload.kind == SharePayloadKind.setupConfig) {
+      await _applyDeepLinkSetup(payload);
+      return;
+    }
     if (payload.kind == SharePayloadKind.importFile && payload.filePath != null) {
       await _openImportFlow(File(payload.filePath!));
     } else if (payload.kind == SharePayloadKind.coordinates &&

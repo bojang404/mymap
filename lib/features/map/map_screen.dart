@@ -13,6 +13,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
+import '../../core/court/court_allowance_calculator.dart';
+import '../../core/court/village_leader_store.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/camera_photo_service.dart';
 import '../../core/io/google_maps_io_service.dart';
@@ -1380,15 +1382,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
 
+    final existingPin = await widget.db.getPinById(stop.pinId!);
+    final leaders = await CourtPinMetaStore.findLeadersForAddress(
+      widget.db,
+      district: existingPin?.district ?? stop.district,
+      subdistrict: existingPin?.subdistrict ?? stop.subdistrict,
+      moo: existingPin?.moo ?? stop.moo,
+    );
+    if (!mounted) return;
+
     final res = await CourtDeliveryCheckInSheet.show(
       context,
       stop: stop,
       initialGps: _lastGpsPosition,
+      leaders: leaders,
     );
     if (res == null || !mounted) return;
 
     final now = DateTime.now().toUtc();
-    final existing = await widget.db.getPinById(stop.pinId!);
+    final existing = existingPin ?? await widget.db.getPinById(stop.pinId!);
     final cleanedOldNote = (existing?.note ?? '')
         .replaceAll(RegExp(r'\s*\|\s*\[ผลส่ง:[^\]]+\]'), '')
         .replaceAll(RegExp(r'\[ผลส่ง:[^\]]+\]'), '')
@@ -1424,6 +1436,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         updatedAt: Value(now),
       ),
     );
+    if (res.photo2Path != null && res.photo2Path!.isNotEmpty) {
+      await CourtPinMetaStore.setPhoto2Path(widget.db, stop.pinId!, res.photo2Path);
+    }
 
     if (res.visitStatus == 'VISITED') {
       _missionVisitedCount++;
@@ -1432,8 +1447,121 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     await _loader?.refreshNow();
     unawaited(_backgroundSyncCourtPinMap());
+
+    final hasNext = _missionIndex + 1 < _missionQueue.length;
     await _advanceMissionStop(
       feedback: 'บันทึกผล "${res.deliveryStatus}": ${stop.label}',
+    );
+    if (mounted) {
+      await _showPostSaveQuickActions(
+        savedPin: existing,
+        deliveryStatus: res.deliveryStatus,
+        hasNextStop: hasNext,
+      );
+    }
+  }
+
+  Future<void> _showPostSaveQuickActions({
+    required HousePin? savedPin,
+    required String deliveryStatus,
+    required bool hasNextStop,
+  }) async {
+    final nextStop =
+        (_missionQueue.isNotEmpty && _missionIndex < _missionQueue.length)
+            ? _missionQueue[_missionIndex]
+            : null;
+    final split = savedPin != null ? parseRoadAndSoi(savedPin.roadOrSoi) : (soi: '', road: '');
+    final rate = savedPin != null
+        ? CourtAllowanceCalculator.getOfficialCourtRate(
+            district: savedPin.district,
+            subdistrict: savedPin.subdistrict,
+            moo: savedPin.moo,
+            road: split.road,
+            soi: split.soi,
+          )
+        : null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.check_circle, color: Color(0xFF1B5E20)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'บันทึกผล "$deliveryStatus" เรียบร้อย',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  if (rate != null)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('💰 ${rate.rate} บ.', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (hasNextStop && nextStop != null)
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1B5E20)),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _navigateDirectlyTo(
+                      toLat: nextStop.lat,
+                      toLng: nextStop.lng,
+                      label: nextStop.label,
+                    );
+                  },
+                  icon: const Icon(Icons.navigation, size: 18),
+                  label: Text(
+                    'นำทางไปจุดถัดไปทันที: ${nextStop.label}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              if (savedPin != null) ...[
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final added = await PinEditorSheet.show(
+                      context,
+                      db: widget.db,
+                      initialLat: savedPin.lat,
+                      initialLng: savedPin.lng,
+                      initialMoo: savedPin.moo,
+                      initialSoi: split.soi,
+                      initialRoad: split.road,
+                      initialSubdistrict: savedPin.subdistrict,
+                      initialDistrict: savedPin.district,
+                      initialNote: savedPin.refCode != null && savedPin.refCode!.isNotEmpty
+                          ? 'คดีเดียวกับ ${savedPin.refCode}'
+                          : null,
+                    );
+                    if (added == true) {
+                      await _loader?.refreshNow();
+                    }
+                  },
+                  icon: const Icon(Icons.group_add_outlined, size: 18),
+                  label: const Text('เพิ่มคู่ความอีกคนในคดีเดิม (+100 บ.)'),
+                ),
+              ],
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('ปิด'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

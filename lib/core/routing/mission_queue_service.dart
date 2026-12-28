@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../court/village_leader_store.dart';
 import '../db/app_database.dart';
 import 'route_service.dart';
 
@@ -17,11 +18,13 @@ class MissionStop {
     this.houseNo = '',
     this.moo = '',
     this.subdistrict = '',
+    this.district = '',
     this.category,
     this.recipientName = '',
     this.recipientRole = '',
     this.caseNo = '',
     this.docType = '',
+    this.dueDate = '',
   });
 
   final String id;
@@ -34,11 +37,13 @@ class MissionStop {
   final String houseNo;
   final String moo;
   final String subdistrict;
+  final String district;
   final String? category;
   final String recipientName;
   final String recipientRole;
   final String caseNo;
   final String docType;
+  final String dueDate;
 
   bool get isHousePin => kind == MissionStopKind.housePin && pinId != null;
 
@@ -93,10 +98,12 @@ class MissionStop {
       houseNo: pin.houseNo,
       moo: pin.moo,
       subdistrict: pin.subdistrict,
+      district: pin.district,
       recipientName: pin.recipientName,
       recipientRole: pin.recipientRole,
       caseNo: pin.refCode ?? '',
       docType: inferredDoc,
+      dueDate: CourtPinMetaStore.extractDueDate(pin.note) ?? '',
     );
   }
 
@@ -134,11 +141,13 @@ class MissionStop {
         if (houseNo.isNotEmpty) 'houseNo': houseNo,
         if (moo.isNotEmpty) 'moo': moo,
         if (subdistrict.isNotEmpty) 'subdistrict': subdistrict,
+        if (district.isNotEmpty) 'district': district,
         if (category != null) 'category': category,
         if (recipientName.isNotEmpty) 'recipientName': recipientName,
         if (recipientRole.isNotEmpty) 'recipientRole': recipientRole,
         if (caseNo.isNotEmpty) 'caseNo': caseNo,
         if (docType.isNotEmpty) 'docType': docType,
+        if (dueDate.isNotEmpty) 'dueDate': dueDate,
       };
 
   static MissionStop? fromJson(dynamic raw) {
@@ -163,11 +172,13 @@ class MissionStop {
       houseNo: raw['houseNo']?.toString() ?? '',
       moo: raw['moo']?.toString() ?? '',
       subdistrict: raw['subdistrict']?.toString() ?? '',
+      district: raw['district']?.toString() ?? '',
       category: raw['category']?.toString(),
       recipientName: raw['recipientName']?.toString() ?? '',
       recipientRole: raw['recipientRole']?.toString() ?? '',
       caseNo: raw['caseNo']?.toString() ?? '',
       docType: raw['docType']?.toString() ?? '',
+      dueDate: raw['dueDate']?.toString() ?? '',
     );
   }
 }

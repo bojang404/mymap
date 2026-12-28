@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../core/config/app_preferences.dart';
+import '../../core/court/court_allowance_calculator.dart';
+import '../../core/court/village_leader_store.dart';
 import '../../core/io/camera_photo_service.dart';
 import '../../core/routing/mission_queue_service.dart';
 
@@ -14,6 +16,7 @@ class CourtDeliveryCheckInResult {
     required this.visitStatus,
     required this.note,
     this.photoPath,
+    this.photo2Path,
     this.updateGps = false,
     this.lat,
     this.lng,
@@ -29,27 +32,33 @@ class CourtDeliveryCheckInResult {
 
   final String note;
   final String? photoPath;
+  final String? photo2Path;
   final bool updateGps;
   final double? lat;
   final double? lng;
 }
 
 /// Interactive Court Delivery Result sheet matching Court Pin Map's exact
-/// 5 legal delivery statuses, optional GPS pin update, and 640px@68% watermarked photo.
+/// 5 legal delivery statuses, optional GPS pin update, dual 640px@68% watermarked
+/// photos (`image_url` + `image_url_2`), live official rate badge, due-date alert,
+/// and 1-tap village leader phone call.
 class CourtDeliveryCheckInSheet extends StatefulWidget {
   const CourtDeliveryCheckInSheet({
     super.key,
     required this.stop,
     this.initialGps,
+    this.leaders = const [],
   });
 
   final MissionStop stop;
   final Position? initialGps;
+  final List<VillageLeaderContact> leaders;
 
   static Future<CourtDeliveryCheckInResult?> show(
     BuildContext context, {
     required MissionStop stop,
     Position? initialGps,
+    List<VillageLeaderContact> leaders = const [],
   }) {
     return showModalBottomSheet<CourtDeliveryCheckInResult>(
       context: context,
@@ -59,6 +68,7 @@ class CourtDeliveryCheckInSheet extends StatefulWidget {
       builder: (_) => CourtDeliveryCheckInSheet(
         stop: stop,
         initialGps: initialGps,
+        leaders: leaders,
       ),
     );
   }
@@ -84,7 +94,9 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
   String _visitStatus = 'VISITED';
   bool _updateGps = true;
   bool _takingPhoto = false;
+  bool _takingPhoto2 = false;
   String? _photoPath;
+  String? _photo2Path;
   Position? _gps;
 
   @override
@@ -130,8 +142,14 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
     _noteCtrl.text = cur.isEmpty ? chip : '$cur, $chip';
   }
 
-  Future<void> _takePhoto() async {
-    setState(() => _takingPhoto = true);
+  Future<void> _takePhoto({bool second = false}) async {
+    setState(() {
+      if (second) {
+        _takingPhoto2 = true;
+      } else {
+        _takingPhoto = true;
+      }
+    });
     try {
       final res = await _photoService.takePhoto();
       if (res == null || !mounted) return;
@@ -146,9 +164,23 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
         await _photoService.stampWatermark(res.savedPath, lines);
       }
       if (!mounted) return;
-      setState(() => _photoPath = res.savedPath);
+      setState(() {
+        if (second) {
+          _photo2Path = res.savedPath;
+        } else {
+          _photoPath = res.savedPath;
+        }
+      });
     } finally {
-      if (mounted) setState(() => _takingPhoto = false);
+      if (mounted) {
+        setState(() {
+          if (second) {
+            _takingPhoto2 = false;
+          } else {
+            _takingPhoto = false;
+          }
+        });
+      }
     }
   }
 
@@ -160,6 +192,7 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
         visitStatus: _visitStatus,
         note: _noteCtrl.text.trim(),
         photoPath: _photoPath,
+        photo2Path: _photo2Path,
         updateGps: _updateGps && _gps != null,
         lat: _gps?.latitude,
         lng: _gps?.longitude,
@@ -220,6 +253,12 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
   @override
   Widget build(BuildContext context) {
     final detail = widget.stop.dispatchSummaryLine;
+    final dueInfo = CourtPinMetaStore.evaluateDueDate(widget.stop.dueDate);
+    final officialRate = CourtAllowanceCalculator.getOfficialCourtRate(
+      district: widget.stop.district,
+      subdistrict: widget.stop.subdistrict,
+      moo: widget.stop.moo,
+    );
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
       child: Padding(
@@ -233,9 +272,31 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'บันทึกผลการส่งหมาย',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'บันทึกผลการส่งหมาย',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (officialRate != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE8F5E9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '💰 ${officialRate.rate} บ.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1B5E20),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             Text(
               widget.stop.label,
@@ -250,6 +311,43 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
+            if (dueInfo != null || widget.leaders.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  if (dueInfo != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: dueInfo.badgeColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: dueInfo.badgeColor.withValues(alpha: 0.4)),
+                      ),
+                      child: Text(
+                        '⏰ ${dueInfo.badgeLabel}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: dueInfo.badgeColor,
+                        ),
+                      ),
+                    ),
+                  ...widget.leaders.where((l) => l.phone.isNotEmpty).take(2).map(
+                        (leader) => ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.phone, size: 14, color: Color(0xFF1B5E20)),
+                          label: Text(
+                            'โทร${leader.role}: ${leader.name.isNotEmpty ? leader.name : leader.phone}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          onPressed: () => CourtPinMetaStore.dialPhone(leader.phone),
+                        ),
+                      ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Flexible(
               child: SingleChildScrollView(
@@ -326,32 +424,78 @@ class _CourtDeliveryCheckInSheetState extends State<CourtDeliveryCheckInSheet> {
                       onChanged: (v) => setState(() => _updateGps = v),
                     ),
                     const SizedBox(height: 6),
-                    OutlinedButton.icon(
-                      onPressed: _takingPhoto ? null : _takePhoto,
-                      icon: _takingPhoto
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.camera_alt_outlined, size: 18),
-                      label: Text(
-                        _photoPath == null
-                            ? 'ถ่ายรูปหน้าบ้าน / ปิดหมาย (640px ลายน้ำ)'
-                            : 'ถ่ายรูปใหม่แล้ว (แตะเพื่อเปลี่ยน)',
-                      ),
-                    ),
-                    if (_photoPath != null && File(_photoPath!).existsSync()) ...[
-                      const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.file(
-                          File(_photoPath!),
-                          height: 110,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          cacheWidth: 640,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _takingPhoto ? null : () => _takePhoto(second: false),
+                            icon: _takingPhoto
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.camera_alt_outlined, size: 17),
+                            label: Text(
+                              _photoPath == null ? 'รูปที่ 1: หน้าบ้าน' : 'เปลี่ยนรูปที่ 1',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _takingPhoto2 ? null : () => _takePhoto(second: true),
+                            icon: _takingPhoto2
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.add_a_photo_outlined, size: 17),
+                            label: Text(
+                              _photo2Path == null ? 'รูปที่ 2: ปิดหมาย' : 'เปลี่ยนรูปที่ 2',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if ((_photoPath != null && File(_photoPath!).existsSync()) ||
+                        (_photo2Path != null && File(_photo2Path!).existsSync())) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          if (_photoPath != null && File(_photoPath!).existsSync())
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.file(
+                                  File(_photoPath!),
+                                  height: 96,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 640,
+                                ),
+                              ),
+                            ),
+                          if (_photoPath != null &&
+                              File(_photoPath!).existsSync() &&
+                              _photo2Path != null &&
+                              File(_photo2Path!).existsSync())
+                            const SizedBox(width: 8),
+                          if (_photo2Path != null && File(_photo2Path!).existsSync())
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.file(
+                                  File(_photo2Path!),
+                                  height: 96,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 640,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                     const SizedBox(height: 10),

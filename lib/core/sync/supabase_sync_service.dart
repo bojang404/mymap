@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 
+import '../court/village_leader_store.dart';
 import '../db/app_database.dart';
 import '../io/thai_address_parser.dart';
 import '../routing/mission_queue_service.dart';
@@ -265,7 +266,27 @@ class SupabaseSyncService {
           }
         }
 
-        final payload = _pinToSupabaseRow(pin, imageUrl: imageUrl);
+        // Photo 2 (image_url_2: closing notice / house sign photo)
+        String? imageUrl2 = await CourtPinMetaStore.getPhoto2RemoteUrl(_db, pin.id);
+        if (enablePhotoSync && imageUrl2 == null) {
+          final photo2Path = await CourtPinMetaStore.getPhoto2Path(_db, pin.id);
+          if (photo2Path != null && photo2Path.isNotEmpty) {
+            final f2 = File(photo2Path);
+            if (await f2.exists()) {
+              final bytes2 = await f2.readAsBytes();
+              if (bytes2.length <= maxInlinePhotoBytes) {
+                imageUrl2 = 'data:image/jpeg;base64,${base64Encode(bytes2)}';
+                photosUploaded++;
+              }
+            }
+          }
+        }
+
+        final payload = _pinToSupabaseRow(
+          pin,
+          imageUrl: imageUrl,
+          imageUrl2: imageUrl2,
+        );
 
         if (isUuid) {
           payload['id'] = pin.id;
@@ -298,6 +319,9 @@ class SupabaseSyncService {
             photoDriveId: imageUrl != null ? Value(imageUrl) : Value(pin.photoDriveId),
           ),
         );
+        if (imageUrl2 != null && imageUrl2.isNotEmpty) {
+          await CourtPinMetaStore.setPhoto2RemoteUrl(_db, pin.id, imageUrl2);
+        }
         pushed++;
       } catch (e) {
         errors.add('ส่งหมุด ${pin.houseNo}: $e');
@@ -308,7 +332,7 @@ class SupabaseSyncService {
     try {
       final queryParams = <String, String>{
         'select':
-            'id,timestamp_th,black_case_number,red_case_number,due_date,party_name,party_role,document_type,delivery_status,lat,lng,house_no,moo,village_name,soi,road,subdistrict,district,province,note,officer_name,image_url,updated_at',
+            'id,timestamp_th,black_case_number,red_case_number,due_date,party_name,party_role,document_type,delivery_status,lat,lng,house_no,moo,village_name,soi,road,subdistrict,district,province,note,officer_name,image_url,image_url_2,updated_at',
         'order': 'updated_at.desc',
         'limit': '300',
       };
@@ -365,6 +389,10 @@ class SupabaseSyncService {
         ];
 
         final imgUrl = (raw['image_url'] ?? '').toString().trim();
+        final imgUrl2 = (raw['image_url_2'] ?? '').toString().trim();
+        if (imgUrl2.isNotEmpty && imgUrl2 != 'ไม่มีรูปภาพ') {
+          await CourtPinMetaStore.setPhoto2RemoteUrl(_db, id, imgUrl2);
+        }
         final updatedAt =
             DateTime.tryParse((raw['updated_at'] ?? '').toString()) ?? DateTime.now().toUtc();
 
@@ -428,23 +456,25 @@ class SupabaseSyncService {
     );
   }
 
-  /// Pulls shared court-maintained `public.village_overrides` into local `place_landmarks`.
+  /// Pulls shared court-maintained `public.village_overrides` into local
+  /// `place_landmarks` and persists village leader phone contacts offline.
   Future<int> _pullVillageOverrides() async {
     try {
       final res = await _dio.get<dynamic>(
-        '$_supabaseUrl/rest/v1/village_overrides?select=id,a,t,m,moo,soi,road,lat,lon,type,deleted&deleted=eq.false&limit=500',
+        '$_supabaseUrl/rest/v1/village_overrides?select=id,a,t,m,moo,soi,road,leaders,lat,lon,type,deleted&deleted=eq.false&limit=500',
         options: Options(headers: _headers),
       );
       if (res.data is! List) return 0;
       final rows = res.data as List;
       final entries = <PlaceLandmarksCompanion>[];
+      final leadersByKey = <String, List<VillageLeaderContact>>{};
       for (final raw in rows) {
         if (raw is! Map) continue;
         final id = (raw['id'] ?? '').toString().trim();
         final lat = (raw['lat'] as num?)?.toDouble();
         final lon = (raw['lon'] as num?)?.toDouble();
         final name = (raw['m'] ?? '').toString().trim();
-        if (id.isEmpty || lat == null || lon == null || name.isEmpty) continue;
+        if (id.isEmpty || name.isEmpty) continue;
         final a = (raw['a'] ?? '').toString().trim();
         final t = (raw['t'] ?? '').toString().trim();
         final moo = _cleanDash((raw['moo'] ?? '').toString());
@@ -456,6 +486,36 @@ class SupabaseSyncService {
           if (t.isNotEmpty && !name.contains(t)) 'ต.$t',
           if (a.isNotEmpty && !name.contains(a)) 'อ.$a',
         ].join(' ');
+
+        final rawLeaders = raw['leaders'];
+        if (rawLeaders is List && rawLeaders.isNotEmpty) {
+          final contacts = <VillageLeaderContact>[];
+          for (final l in rawLeaders) {
+            if (l is! Map) continue;
+            final lName = (l['name'] ?? '').toString().trim();
+            final lRole = (l['role'] ?? l['title'] ?? 'ผู้นำหมู่บ้าน').toString().trim();
+            final lPhone = (l['phone'] ?? l['tel'] ?? '').toString().trim();
+            if (lName.isEmpty && lPhone.isEmpty) continue;
+            contacts.add(
+              VillageLeaderContact(
+                name: lName,
+                role: lRole.isEmpty ? 'ผู้นำหมู่บ้าน' : lRole,
+                phone: lPhone,
+                villageLabel: fullLabel,
+              ),
+            );
+          }
+          if (contacts.isNotEmpty) {
+            final key = CourtPinMetaStore.buildLeaderKey(
+              district: a,
+              subdistrict: t,
+              moo: moo,
+            );
+            leadersByKey[key] = contacts;
+          }
+        }
+
+        if (lat == null || lon == null) continue;
         final typeRaw = (raw['type'] ?? '').toString();
         final placeType = typeRaw.contains('ราชการ') ? 'government' : 'village';
         entries.add(
@@ -469,6 +529,9 @@ class SupabaseSyncService {
             lng: lon,
           ),
         );
+      }
+      if (leadersByKey.isNotEmpty) {
+        await CourtPinMetaStore.saveVillageLeaders(_db, leadersByKey);
       }
       if (entries.isNotEmpty) {
         await _db.seedLandmarksBatch(entries);
@@ -496,9 +559,22 @@ class SupabaseSyncService {
       }
       return true;
     }).toList();
+    final stops = pending.map(MissionStop.fromHousePin).toList();
+    // Sort urgent due dates (overdue -> today -> soon -> upcoming -> none) to the top
+    stops.sort((a, b) {
+      final da = CourtPinMetaStore.evaluateDueDate(a.dueDate);
+      final dbInfo = CourtPinMetaStore.evaluateDueDate(b.dueDate);
+      final pa = da?.sortPriority ?? 4;
+      final pb = dbInfo?.sortPriority ?? 4;
+      if (pa != pb) return pa.compareTo(pb);
+      if (da != null && dbInfo != null) {
+        return da.daysRemaining.compareTo(dbInfo.daysRemaining);
+      }
+      return 0;
+    });
     return (
       sync: summary,
-      stops: pending.map(MissionStop.fromHousePin).toList(),
+      stops: stops,
     );
   }
 
@@ -551,17 +627,20 @@ class SupabaseSyncService {
   static Map<String, dynamic> _pinToSupabaseRow(
     HousePin pin, {
     String? imageUrl,
+    String? imageUrl2,
   }) {
     final latStr = pin.lat.toStringAsFixed(6);
     final lngStr = pin.lng.toStringAsFixed(6);
     final cases = splitCaseNumbers(pin.refCode);
     final splitAddr = parseRoadAndSoi(pin.roadOrSoi);
     final docType = extractDocType(pin.note);
+    final dueDate = CourtPinMetaStore.extractDueDate(pin.note);
 
     return {
       'timestamp_th': _formatThaiNow(),
       'black_case_number': cases.blackCase,
       if (cases.redCase.isNotEmpty) 'red_case_number': cases.redCase,
+      if (dueDate != null && dueDate.isNotEmpty) 'due_date': dueDate,
       'party_name': pin.recipientName.trim().isNotEmpty
           ? pin.recipientName.trim()
           : pin.houseNo.trim(),
@@ -585,8 +664,9 @@ class SupabaseSyncService {
       'officer_name': pin.assignee.trim().isNotEmpty
           ? pin.assignee.trim()
           : 'ไม่ระบุเจ้าหน้าที่',
-      // Only send image_url when a real photo exists so existing Court Pin Map photos are never clobbered
+      // Only send image_url / image_url_2 when a real photo exists so existing Court Pin Map photos are never clobbered
       if (imageUrl != null && imageUrl.isNotEmpty) 'image_url': imageUrl,
+      if (imageUrl2 != null && imageUrl2.isNotEmpty) 'image_url_2': imageUrl2,
       'updated_at': pin.updatedAt.toUtc().toIso8601String(),
     };
   }

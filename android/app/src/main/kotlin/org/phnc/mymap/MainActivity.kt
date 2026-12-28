@@ -532,6 +532,9 @@ class MainActivity : FlutterActivity() {
             }
         } else if (action == Intent.ACTION_VIEW) {
             val dataUri = intent.data ?: return null
+            if (dataUri.scheme.equals("mymap", ignoreCase = true)) {
+                return mapOf("type" to "setup", "uri" to dataUri.toString())
+            }
             val copied = copyUriToCache(dataUri)
             if (copied != null) {
                 return mapOf("type" to "file", "path" to copied.absolutePath, "mime" to (intent.type ?: ""))

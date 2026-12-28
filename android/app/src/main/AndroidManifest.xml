@@ -51,6 +51,14 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
+            <!-- Zero-Config Deep Link setup from Court Pin Map QR / link -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mymap" android:host="setup" />
+            </intent-filter>
+
             <!-- Open KML / KMZ / CSV files directly from file manager or messaging apps -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

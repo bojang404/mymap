@@ -29,6 +29,9 @@ class ImportedPin {
     this.gpsAccuracy,
     this.visitStatus = 'PENDING_VISIT',
     this.note = '',
+    this.assignee = '',
+    this.recipientName = '',
+    this.recipientRole = '',
   });
 
   final String? id;
@@ -45,6 +48,9 @@ class ImportedPin {
   final double? gpsAccuracy;
   final String visitStatus;
   final String note;
+  final String assignee;
+  final String recipientName;
+  final String recipientRole;
 }
 
 class DuplicateMatch {
@@ -165,6 +171,9 @@ class PinImportService {
           gpsAccuracy: pin.gpsAccuracy,
           visitStatus: pin.visitStatus,
           note: pin.note,
+          assignee: pin.assignee,
+          recipientName: pin.recipientName,
+          recipientRole: pin.recipientRole,
         ),
       );
     }
@@ -294,11 +303,46 @@ class PinImportService {
       final roadOrSoi = roadOrSoiRaw.isNotEmpty
           ? roadOrSoiRaw
           : (soiCol.isNotEmpty || roadCol.isNotEmpty
-              ? combineRoadAndSoi(soiCol, roadCol)
+              ? combineRoadAndSoi(soiCol == '-' ? '' : soiCol, roadCol == '-' ? '' : roadCol)
               : '');
+
+      // Support Court Pin Map CSV export columns (`black_case_number`, `red_case_number`,
+      // `document_type`, `due_date`, `party_name`, `party_role`, `officer_name`, `delivery_status`)
+      final refRaw = col(row, ['ref_code', 'ref', 'รหัสอ้างอิง']);
+      final blackNo = col(row, ['black_case_number', 'เลขคดีดำ']);
+      final redNo = col(row, ['red_case_number', 'เลขคดีแดง']);
+      final refCode = refRaw.isNotEmpty
+          ? refRaw
+          : [
+              if (blackNo.isNotEmpty) blackNo,
+              if (redNo.isNotEmpty) 'แดง:$redNo',
+            ].join(' / ');
+
+      final docType = col(row, ['document_type', 'ประเภทหมาย']);
+      final dueDate = col(row, ['due_date', 'วันครบกำหนด', 'วันนัด']);
+      final rawNote = col(row, ['note', 'remark', 'หมายเหตุ', 'description']);
+      final noteParts = <String>[
+        if (docType.isNotEmpty && !rawNote.contains(docType)) docType,
+        if (dueDate.isNotEmpty && !rawNote.contains(dueDate)) 'นัด/ครบกำหนด: $dueDate',
+        if (rawNote.isNotEmpty) rawNote,
+      ];
+
+      final rawVisitStatus = col(row, ['visit_status']);
+      final rawDeliveryStatus = col(row, ['delivery_status', 'สถานะการส่ง']);
+      String resolvedVisitStatus = 'PENDING_VISIT';
+      if (rawVisitStatus.isNotEmpty) {
+        resolvedVisitStatus = rawVisitStatus;
+      } else if (rawDeliveryStatus.isNotEmpty) {
+        if (rawDeliveryStatus.contains('ส่งไม่ได้')) {
+          resolvedVisitStatus = 'NOT_FOUND';
+        } else if (rawDeliveryStatus.contains('ปิดหมาย') || rawDeliveryStatus.contains('ส่งได้')) {
+          resolvedVisitStatus = 'VISITED';
+        }
+      }
+
       pins.add(
         ImportedPin(
-          id: _emptyToNull(col(row, ['id'])),
+          id: _emptyToNull(col(row, ['id', 'uuid'])),
           houseNo: houseNo.isNotEmpty ? houseNo : 'ไม่ระบุ',
           moo: col(row, ['moo', 'หมู่', 'หมู่ที่']),
           roadOrSoi: roadOrSoi,
@@ -308,14 +352,15 @@ class PinImportService {
               ? col(row, ['province', 'changwat', 'จังหวัด'])
               : 'ขอนแก่น',
           zoneCode: _emptyToNull(col(row, ['zone_code', 'zone', 'โซน'])),
-          refCode: _emptyToNull(col(row, ['ref_code', 'ref', 'รหัสอ้างอิง'])),
+          refCode: _emptyToNull(refCode),
           lat: lat!,
           lng: lng!,
           gpsAccuracy: double.tryParse(col(row, ['gps_accuracy'])),
-          visitStatus: col(row, ['visit_status']).isNotEmpty
-              ? col(row, ['visit_status'])
-              : 'PENDING_VISIT',
-          note: col(row, ['note', 'remark', 'หมายเหตุ', 'description']),
+          visitStatus: resolvedVisitStatus,
+          note: noteParts.join(' | '),
+          assignee: col(row, ['officer_name', 'assignee', 'ผู้รับผิดชอบ', 'เจ้าหน้าที่']),
+          recipientName: col(row, ['party_name', 'recipient_name', 'ชื่อคู่ความ', 'ผู้รับหมาย']),
+          recipientRole: col(row, ['party_role', 'recipient_role', 'ฐานะ']),
         ),
       );
     }
@@ -477,6 +522,9 @@ class PinImportService {
       gpsAccuracy: Value(pin.gpsAccuracy),
       visitStatus: Value(pin.visitStatus),
       note: Value(pin.note),
+      assignee: Value(pin.assignee),
+      recipientName: Value(pin.recipientName),
+      recipientRole: Value(pin.recipientRole),
       syncStatus: const Value('PENDING'),
       updatedAt: Value(now),
     );
