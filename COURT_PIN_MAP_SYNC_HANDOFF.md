@@ -1,73 +1,71 @@
-# บันทึกความคืบหน้า & แผนเชื่อมต่อ Court Pin Map (v74) ↔ MyMap (v1.2.1 → v1.3.0)
+# บันทึกความคืบหน้า & แผนเชื่อมต่อ Court Pin Map (v74 → v75) ↔ MyMap (v1.3.1+13)
 
 > อัปเดตล่าสุด: 28 ธันวาคม 2569  
 > เว็บแอป (Production): https://court-pin-map.vercel.app (`court-pin-map-v74`)  
 > Supabase Project: `https://tkgwyodlexminnapcatj.supabase.co`  
-> MyMap ปัจจุบัน: `v1.3.0+11` (https://github.com/bojang404/mymap/releases/tag/v1.3.0) — **เชื่อมต่อ Court Pin Map v74 ครบทั้ง 8 รายการ (P0–P2) แล้ว**
+> MyMap ล่าสุด: **`v1.3.1+13`** (https://github.com/bojang404/mymap/releases/tag/v1.3.1 · ผ่าน 72/72 unit tests)
 
 ---
 
-## 1. สถานะปัจจุบันของฝั่ง Court Pin Map (เสร็จสมบูรณ์แล้วบน v74)
+## 1. สถานะฝั่ง MyMap (`v1.3.1+13` — เสร็จสมบูรณ์ครบทุกข้อแล้ว ✅)
 
-### ฐานข้อมูล & ระบบซิงก์ (Supabase Shared Backend)
-- **`delivery_records`**: ตารางกลางเก็บงานส่งหมายทั้ง 2 แอป (รองรับ `sb_publishable_...` และ JWT `anon` key)
-  - คอลัมน์สำคัญที่เพิ่มใหม่และใช้งานจริงแล้ว:
-    - `due_date` (`text`, รูปแบบ `YYYY-MM-DD`) — วันนัด/วันครบกำหนดส่งหมาย
-    - `image_url_2` (`text`) — ภาพถ่ายใบที่ 2 (รูปตอนปิดหมาย/ป้ายบ้านเลขที่)
-    - `soi`, `road` แยกคอลัมน์ชัดเจนตรงแบบฟอร์ม A4
-    - ล้าง prefix metadata ที่ MyMap ใส่ใน `note` อัตโนมัติตอนออกรายงาน A4 (`js/reports.js`)
-- **`village_overrides`**: ซิงก์พิกัดหมู่บ้านและรายชื่อ/เบอร์โทรผู้นำหมู่บ้าน (รองรับหลายผู้นำต่อ 1 หมู่บ้าน) ระหว่าง 2 แอป
-- **`officers`**: รายชื่อเจ้าหน้าที่ส่งหมาย 23 เขต (รองรับ `username` + `delivery_area`)
-
-### ฟีเจอร์หลักที่ทำเสร็จแล้วบน Court Pin Map (v71–v74)
-1. **อัตราค่าพาหนะศาลจังหวัดพล (ประกาศเริ่ม 1 ม.ค. 2570)** (`js/allowance.js`):
-   - ครบทั้ง 8 อำเภอ 62 ตำบล + แยกเขตเทศบาลเมืองเมืองพล (350 บ. ระบุถนน) vs นอกเขต (500 บ. มีหมู่)
-   - แยกอัตรารายหมู่ 700/800 บ. ของ **อ.หนองสองห้อง** (`คึมชาด ม.5`, `ตะกั่วป่า ม.1-4,6,8`, `หนองไผ่ล้อม ม.3,6,7`, `ดอนดู่ ม.3-5,8,12` = 800 บ.)
-   - กติกาอัตโนมัติ: เทศบาลเมืองเมืองพล/บ้านไผ่ คนละถนนแยกหมาย · คดีเดียวกัน หมู่บ้านเดียวกัน คนละบ้านเลขที่ +100 บ. · บ้านเลขที่เดียวกัน = 0 บ.
-   - ออกเอกสาร A4 บันทึกข้อความขออนุมัติเบิก + ใบสำคัญรับเงิน + ส่งออก Excel (`.xlsx`)
-2. **แผนที่หมู่บ้าน A4 + ตารางระยะทางจริงจากศาลจังหวัดพล** (`js/subdistrict-map.js`, `js/offline-router.js`):
-   - รองรับพิมพ์ 3 โหมด: รายตำบล/อำเภอ, เขตผู้ส่งหมาย (23 เขต), เลือกหลายอำเภอ
-   - คำนวณระยะทางตามทางหลวงจริงจากศาลจังหวัดพลแบบออฟไลน์ด้วยกราฟถนนจาก MyMap (`kk_8districts_roads.json.gz`)
-3. **ตัวตรวจความพร้อมก่อนพิมพ์/เบิกเงิน (`🛡️ ตรวจก่อนพิมพ์`) & เช็กเครื่อง/QR โหลด MyMap (`📱 เช็กเครื่อง/MyMap`)**
-4. **โฟลหน้างาน v74**:
-   - **Post-Save Quick Actions**: หลังบันทึกสำเร็จ แนะนำจุดรอส่งถัดไปที่ใกล้ที่สุด + ปุ่มเพิ่มคู่ความอีกคนในคดีเดิม (+100 บ.) + พิมพ์บันทึกทันที
-   - **Quick Date Filter Chips** ในประวัติย้อนหลัง (`ทั้งหมด / วันนี้ / 7 วัน / เดือนนี้`) + ปุ่ม `✅ เลือกเฉพาะส่งเสร็จ`
-   - **ค้นหาด่วน + แสดงทั้งหมด + ปุ่ม `📸 ปิดหมาย+GPS`** ในหน้างานวันนี้
-   - **Live Rate Badge** แสดงอัตราค่านำหมาย 1 ม.ค. 70 ทันทีตอนปักหมุด
-   - **Auto-Save Draft** กันข้อมูลหายเมื่อมือถือรีโหลดหน้า
+### สิ่งที่ MyMap รองรับเต็มรูปแบบสำหรับการเชื่อมต่อกับ Court Pin Map
+1. **ซิงก์ 2 ทางกับ `public.delivery_records` (`lib/core/sync/supabase_sync_service.dart`):**
+   - รองรับ `sb_publishable_...` และ JWT `anon` key
+   - ส่ง/รับครบทุกคอลัมน์: `id` (UUID), `black_case_number`, `red_case_number`, `due_date` (`YYYY-MM-DD`), `party_name`, `party_role`, `document_type`, `delivery_status` (ตรงกันทั้ง 5 สถานะ), `lat`, `lng`, `house_no`, `moo`, `soi`, `road`, `subdistrict`, `district`, `province`, `note`, `officer_name`, `image_url`, **`image_url_2`**, `updated_at`
+   - **รูปถ่าย 2 ใบ (`image_url` + `image_url_2`)**: ย่อขนาด `640 px` · คุณภาพ `68%` JPEG ประทับลายน้ำเฉพาะ `วันที่ พ.ศ. + พิกัด + บ้านเลขที่` (ไม่ใส่เวลา) ส่งแบบ non-clobbering (ไม่ลบรูปเดิมบน Court Pin Map ถ้าในเครื่องไม่มีรูปใหม่)
+   - **Process-Wide Static Single-Flight Lock**: กันซิงก์ชนกันเมื่อมีการเช็คอิน + กลับมาออนไลน์ + เปิดจอกลับเข้าแอป (`AppLifecycleState.resumed`) พร้อมกัน
+2. **ซิงก์ `public.village_overrides` (`lib/core/court/village_leader_store.dart`):**
+   - ดึงพิกัดหมู่บ้าน + ซอย/ถนน + **`leaders` (`jsonb` array ของ `{name, role/title, phone/tel}`)** เก็บออฟไลน์
+   - แสดงปุ่ม **📞 โทรผู้นำหมู่บ้าน** 1 แตะ ทั้งบนหน้าเช็คอินส่งหมาย (`CourtDeliveryCheckInSheet`) และแผ่นรายละเอียดหมุดบ้าน (`_showPinBottomSheet`)
+3. **แจ้งเตือนวันครบกำหนด (`due_date`) & อัตราค่านำหมาย 1 ม.ค. 2570 (`lib/core/court/court_allowance_calculator.dart`):**
+   - พอร์ตตารางอัตราและกติกาจาก `court-pin-map/js/allowance.js` ครบ 100% (8 อำเภอ 62 ตำบล + เมืองพล 350/500 + หนองสองห้องรายหมู่ 700/800 + กติกา +100/0 บ.)
+   - แสดงป้าย `⏰ เลยกำหนด / ครบกำหนดวันนี้ / เหลือ ≤3 วัน` และ `💰 XXX บ.` บนป้ายภารกิจลอย, หน้าเช็คอิน, แผ่นหมุดบ้าน, และการ์ดสรุปค่านำหมายบนหน้าสรุปงาน (`SummaryTab`)
+4. **Post-Save Quick Flow (`lib/features/map/map_screen.dart`):**
+   - หลังบันทึกผลปิดหมาย มีปุ่ม **🧭 นำทางไปจุดถัดไปทันที** และ **👥 เพิ่มคู่ความอีกคนในคดีเดิม (+100 บ.)** (ส่ง `initialRefCode` เลขคดีดำ/แดง + ที่อยู่ + พิกัดมาครบ และ Auto-Sync ทันทีหลังบันทึก)
+5. **Zero-Config Deep Link Setup (`mymap://setup?url=...&key=...&officer=...`):**
+   - ลงทะเบียนใน `AndroidManifest.xml`, `MainActivity.kt`, `ShareIntentService`, `main.dart`, และปุ่ม **วางลิงก์ตั้งค่าด่วน** ในหน้าตั้งค่า
+   - ตั้งค่า Supabase URL + Publishable Key + ชื่อเจ้าหน้าที่ + เปิดกรองเฉพาะเจ้าหน้าที่ + สลับ Backend หลักเป็น Supabase + ซิงก์ทันทีใน 1 แตะ
+6. **รองรับ CSV Export (`📲 ส่งคิวเข้า MyMap`) (`lib/core/io/pin_import_service.dart`):**
+   - อ่านคอลัมน์ `id` (UUID), `black_case_number`, `red_case_number`, `party_name`, `party_role`, `document_type`, `due_date`, `house_no`, `moo`, `soi`, `road`, `subdistrict`, `district`, `lat`, `lng`, `officer_name`, `delivery_status` ครบไม่สร้างรายการซ้ำ
+7. **โหมดออฟไลน์เต็มระบบใน 8 อำเภอ + ทั่วไทย 77 จังหวัด:**
+   - แผนที่เวกเตอร์ 8 อำเภอ + กราฟถนนนำทาง 8 อำเภอฝังใน APK, แพคเสริมทั่วไทย 77 จังหวัด (หมู่บ้าน 32,835 แห่ง + กราฟทางหลวง 77 จว. + กราฟซอยรายจังหวัด 77 จว.), เข็มทิศ + ทิศที่หันหน้า + มาตราส่วน, ไอคอน POI หมวดหมู่, เมนูกดค้าง (Street View / Google Maps / แชร์ / คัดลอก / เพิ่มภารกิจ)
 
 ---
 
-## 2. สถานะรายการเชื่อมต่อใน MyMap (v1.3.0+11 — เสร็จสมบูรณ์ครบทั้ง 8 ข้อ ✅)
+## 2. สิ่งที่ควรทำต่อในฝั่ง Court Pin Map (`d:\Project\court-pin-map` → `v75`) เพื่อให้ 2 แอปเชื่อมต่อกันสมบูรณ์ที่สุด
 
-### ลำดับความสำคัญสูง (P0 — เสร็จแล้ว ✅)
-1. **✅ รองรับรูปถ่ายที่ 2 (`image_url_2`) ในการซิงก์ 2 ทาง**:
-   - `supabase_sync_service.dart` + `village_leader_store.dart` (`CourtPinMetaStore`) ส่ง/รับคอลัมน์ `image_url_2` (640px · 68% JPEG) แบบไม่ทับรูปเดิม
-   - `court_delivery_checkin_sheet.dart` เพิ่มปุ่มถ่าย **รูปที่ 2 (ตอนปิดหมาย / ป้ายบ้านเลขที่)** พร้อมพรีวิวคู่รูปที่ 1
-2. **✅ ซิงก์ข้อมูลผู้นำหมู่บ้าน (`leaders` / เบอร์โทร) จาก `village_overrides`**:
-   - ดึง `leaders` ลงออฟไลน์ใน `CourtPinMetaStore` และแสดงปุ่ม **📞 โทรผู้นำหมู่บ้าน** 1 แตะบนหน้าเช็คอินส่งหมาย
-3. **✅ แสดงป้ายแจ้งเตือนวันครบกำหนด (`due_date`) และจัดลำดับงานเร่งด่วน**:
-   - ซิงก์ `due_date` 2 ทาง, แสดงป้ายสีแยกความเร่งด่วน (เลยกำหนด / ครบกำหนดวันนี้ / เหลือ ≤3 วัน) และเรียงงานด่วนขึ้นบนสุดใน `syncAndBuildPendingMission`
+### ลำดับความสำคัญสูง (P0 — ปิดลูป Zero-Config & รายงาน A4 ให้เนียน 100%)
+1. **สร้าง QR Code & ปุ่มก๊อปลิงก์ `mymap://setup?...` ในหน้า `👥 ผู้ใช้` และหน้า `📱 เช็กเครื่อง/MyMap`:**
+   - รูปแบบลิงก์ที่ MyMap v1.3.1 รองรับแล้ว:
+     ```
+     mymap://setup?url=https%3A%2F%2Ftkgwyodlexminnapcatj.supabase.co&key=<SUPABASE_PUBLISHABLE_KEY>&officer=<URL_ENCODED_OFFICER_NAME>
+     ```
+   - ให้แอดมินหรือเจ้าหน้าที่กดสร้าง QR / ก๊อปลิงก์ส่งเข้า LINE ส่วนตัวของเจ้าหน้าที่แต่ละคน → แตะลิงก์หรือวางใน MyMap ครั้งเดียวจบ ไม่ต้องกรอก URL / Key / ชื่อเจ้าหน้าที่เองเลย
+2. **ตรวจการล้าง Metadata ใน `note` ตอนออกรายงาน A4 (`js/reports.js`, `js/docx-template.js`):**
+   - MyMap อาจใส่ tag รูปแบบต่อไปนี้ไว้ในคอลัมน์ `note` (คั่นด้วย ` | `):
+     - `[ผลส่ง: ปิดหมาย]` / `[ผลส่ง: ส่งได้ (รับหมายไว้)]` / `[ผลส่ง: ...]`
+     - `นัด/ครบกำหนด: YYYY-MM-DD`
+     - ประเภทหมายนำหน้า (เช่น `หมายเรียกและสำเนาคำฟ้อง`)
+   - ตรวจสอบให้ `js/reports.js` และ `js/docx-template.js` ล้าง `[ผลส่ง: ...]` และ `นัด/ครบกำหนด: ...` ออกสะอาดก่อนพิมพ์รายงาน A4 / DOCX / Excel
+3. **ตรวจการแสดงผล `image_url` และ `image_url_2` ที่อัปโหลดมาจาก MyMap:**
+   - MyMap อัปโหลดรูปเป็น `data:image/jpeg;base64,...` (640px @ 68% JPEG) ลงใน `image_url` และ `image_url_2`
+   - ตรวจสอบในหน้ารายละเอียดประวัติ + รายงาน A4 + ใบปะหน้า PDF/DOCX ว่ารองรับทั้ง `data:image/jpeg;base64,...` และลิงก์ Google Drive ได้ครบทั้ง 2 รูป (รูปหน้าบ้าน + รูปตอนปิดหมาย)
 
-### ลำดับความสำคัญกลาง (P1 — เสร็จแล้ว ✅)
-4. **✅ ฝังตารางอัตราค่าพาหนะ (เริ่ม 1 ม.ค. 2570) ใน MyMap**:
-   - พอร์ตครบ 100% จาก `js/allowance.js` เป็น `lib/core/court/court_allowance_calculator.dart` (8 อำเภอ 62 ตำบล + เมืองพล 350/500 + หนองสองห้องรายหมู่ 700/800 + กติกา +100/0) พร้อมป้าย `💰 XXX บ.` บนหน้าเช็คอินและ Post-Save
-5. **✅ Post-Save Quick Flow บนหน้างาน Android**:
-   - หลังบันทึกผลปิดหมายใน `map_screen.dart` แสดงแผ่นด่วน: **🧭 นำทางไปจุดถัดไปในภารกิจทันที** และ **👥 เพิ่มคู่ความอีกคนในคดีเดิม (+100 บ.)**
-6. **✅ Deep Link / QR Setup อัตโนมัติ (`mymap://setup?url=...&key=...&officer=...`)**:
-   - ลงทะเบียน `mymap://setup` ใน `AndroidManifest.xml`, `MainActivity.kt`, `ShareIntentService`, และ `main.dart` ตั้งค่า URL + Key + ชื่อเจ้าหน้าที่ + ซิงก์ทันทีใน 1 แตะ
-
-### ลำดับความสำคัญเสริม (P2 — เสร็จแล้ว ✅)
-7. **✅ Auto-Sync เบื้องหลังเมื่อกลับมาเจอสัญญาณเน็ต**:
-   - ใน `main.dart` (`_notifyPendingSyncWhenBackOnline`) ซิงก์หมุด `PENDING` ขึ้น Supabase อัตโนมัติทันทีเมื่อกลับมาออนไลน์พร้อมสรุปจำนวนส่ง/ดึง
-8. **✅ รองรับ CSV Export จากปุ่ม `📲 ส่งคิวเข้า MyMap` ของ Court Pin Map**:
-   - `pin_import_service.dart` อ่าน `id` (UUID), `due_date`, `document_type`, `black_case_number`, `red_case_number`, `party_name`, `party_role`, `officer_name`, `delivery_status`, `soi`, `road` ครบไม่สร้างรายการซ้ำ
+### ลำดับความสำคัญกลาง (P1 — ยกระดับความสะดวกในการส่งงานข้ามแอป)
+4. **อัปเดตปุ่ม `📲 ส่งคิวเข้า MyMap` (CSV Export) ให้ตรง Schema ล่าสุด 100%:**
+   - ยืนยันว่าหัวคอลัมน์ CSV ที่ส่งออกมีครบ:
+     `id,black_case_number,red_case_number,party_name,party_role,document_type,due_date,house_no,moo,soi,road,subdistrict,district,lat,lng,officer_name,delivery_status,note`
+   - ใช้ UTF-8 BOM (`\uFEFF`) เพื่อให้เปิดใน Excel หรือแชร์เข้า MyMap แล้วภาษาไทยไม่เพี้ยน
+5. **อัปเดตลิงก์ดาวน์โหลด MyMap ในหน้า `📱 เช็กเครื่อง/MyMap`:**
+   - ชี้ไปยัง Release ล่าสุด `https://github.com/bojang404/mymap/releases/latest` (ปัจจุบันคือ `v1.3.1`, แนะนำไฟล์ `MyMap-v1.3.1-arm64-v8a.apk`) พร้อมแสดงเวอร์ชันแนะนำ `v1.3.1+`
+6. **แสดง Badge ระบุแหล่งที่มา/รูปครบ 2 ใบ ในหน้าประวัติ (`js/app.js`):**
+   - เช่น ไอคอน `📸×2` เมื่อมีทั้ง `image_url` และ `image_url_2` ครบพร้อมพิมพ์ A4, และแสดงป้าย `⏰` สำหรับงานที่เลยกำหนด/ใกล้ครบกำหนด (`due_date`) ให้สอดคล้องกับ MyMap
 
 ---
 
-## 3. ไฟล์อ้างอิงสำคัญจากฝั่ง Court Pin Map (สำหรับเทียบโค้ดตอนพัฒนา MyMap)
-- ตารางอัตราค่าพาหนะ 1 ม.ค. 2570 + กติกาการเบิก: `d:\Project\court-pin-map\js\allowance.js`
-- กติกาแบ่ง 23 เขตผู้ส่งหมาย: `d:\Project\court-pin-map\js\jurisdictions.js`
-- Schema ฐานข้อมูล Supabase: `d:\Project\court-pin-map\supabase\schema.sql`
-- ลอจิกซิงก์ & API: `d:\Project\court-pin-map\js\api.js`
-- ข้อมูลหมู่บ้าน 8 อำเภอ (450 แห่ง + ถนน): `d:\Project\court-pin-map\data\khonkaen.json`
+## 3. เช็กลิสต์ทดสอบ End-to-End (MyMap v1.3.1 ↔ Court Pin Map v75)
+1. **Zero-Config Setup:** เปิดลิงก์ `mymap://setup?...` จาก Court Pin Map → MyMap ตั้งค่า Supabase + ชื่อเจ้าหน้าที่ + ดึงงานรอส่ง + ดึงเบอร์ผู้นำหมู่บ้านสำเร็จ
+2. **Offline Field Run (8 อำเภอ):** ปิดเน็ตบนมือถือ → นำทางออฟไลน์ → กดเช็คอิน 5 สถานะ + ถ่ายรูปที่ 1 + รูปที่ 2 + เพิ่มคู่ความคนที่ 2 (+100 บ.)
+3. **Reconnect Auto-Sync:** เปิดเน็ตหรือสลับกลับมาเปิดแอป → MyMap ซิงก์ `PENDING` ขึ้น Supabase อัตโนมัติ (ไม่ซ้ำ, ไม่ชนกัน)
+4. **Court Pin Map Verification:** รีเฟรช Court Pin Map → เห็นสถานะใหม่, พิกัด GPS ใหม่, รูปครบ 2 ใบ, ยอดค่านำหมายตรงกัน (`+100 บ.`), และพิมพ์ A4 ได้สะอาดไม่มี tag แปลกปลอม
