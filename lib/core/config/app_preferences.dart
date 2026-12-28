@@ -23,10 +23,10 @@ class AppPreferences {
   static double? lastCameraLng;
   static double? lastCameraZoom;
 
-  /// Default Home Base (Phol Provincial Court — user customizable in Settings).
+  /// Default Home Base (Phol Provincial Court — verified against Longdo Map).
   static String homeBaseName = 'ศาลจังหวัดพล';
-  static double homeBaseLat = 15.81650;
-  static double homeBaseLng = 102.59880;
+  static double homeBaseLat = 15.80757;
+  static double homeBaseLng = 102.60117;
 
   /// Reactive app theme mode (`system`, `light`, or `dark`).
   static final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier(ThemeMode.system);
