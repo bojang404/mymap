@@ -737,7 +737,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                                       }
                                       if (parsed.setupOfficer != null) {
                                         _assigneeCtrl.text = parsed.setupOfficer!;
-                                        _filterSupabaseByOfficer = true;
+                                        _supabaseFilterByOfficer = true;
                                         await AppPreferences.setDefaultAssignee(
                                           widget.db,
                                           parsed.setupOfficer!,
