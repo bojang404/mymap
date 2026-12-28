@@ -52,8 +52,11 @@ class SupabaseSyncService {
   final Dio _dio;
   final Connectivity _connectivity;
 
-  bool _isSyncing = false;
-  bool get isSyncing => _isSyncing;
+  /// Process-wide single-flight lock so concurrent sync triggers (e.g. post-checkin
+  /// + reconnect auto-sync + manual tap) coalesce onto one active cycle instead of racing.
+  static Future<SyncSummary>? _activeSyncFuture;
+
+  bool get isSyncing => _activeSyncFuture != null;
 
   bool get isConfigured => _supabaseUrl.startsWith('http') && _anonKey.isNotEmpty;
 
@@ -191,22 +194,19 @@ class SupabaseSyncService {
         offline: true,
       );
     }
-    if (_isSyncing) {
-      return const SyncSummary(
-        pushedCount: 0,
-        pulledCount: 0,
-        photosUploaded: 0,
-        conflicts: [],
-        errors: ['SYNC_ALREADY_RUNNING'],
-        offline: false,
-      );
+    final inFlight = _activeSyncFuture;
+    if (inFlight != null) {
+      return inFlight;
     }
 
-    _isSyncing = true;
+    final future = _runSyncCycle(officerFilter, enablePhotoSync);
+    _activeSyncFuture = future;
     try {
-      return await _runSyncCycle(officerFilter, enablePhotoSync);
+      return await future;
     } finally {
-      _isSyncing = false;
+      if (identical(_activeSyncFuture, future)) {
+        _activeSyncFuture = null;
+      }
     }
   }
 

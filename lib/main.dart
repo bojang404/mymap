@@ -120,7 +120,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   late final PinImportService _importService;
   late final ShareIntentService _shareIntentService;
   late final MapPackManager _packManager;
@@ -153,6 +153,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _importService = PinImportService(widget.db);
     _packManager = MapPackManager(widget.db);
     unawaited(_packManager.loadHighRamMode());
@@ -280,7 +281,15 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_isOffline) {
+      unawaited(_notifyPendingSyncWhenBackOnline());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchDebounce?.cancel();
     _listSearchCtrl.dispose();
     _shareSub?.cancel();

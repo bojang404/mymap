@@ -148,6 +148,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   double _cameraBearing = 0.0;
   double _cameraZoom = 12.0;
   double _cameraLat = 15.8150;
+  Timer? _cameraSaveTimer;
+  (double lat, double lng, double zoom)? _lastPersistedCam;
   MapFocusRequest? _lastHandledFocus;
 
   @override
@@ -276,6 +278,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cameraSaveTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     widget.focusRequest?.removeListener(_onFocusRequested);
     _tripLogService.dispose();
@@ -1541,12 +1544,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       initialRoad: split.road,
                       initialSubdistrict: savedPin.subdistrict,
                       initialDistrict: savedPin.district,
+                      initialRefCode: savedPin.refCode,
                       initialNote: savedPin.refCode != null && savedPin.refCode!.isNotEmpty
                           ? 'คดีเดียวกับ ${savedPin.refCode}'
                           : null,
                     );
                     if (added == true) {
                       await _loader?.refreshNow();
+                      unawaited(_backgroundSyncCourtPinMap());
                     }
                   },
                   icon: const Icon(Icons.group_add_outlined, size: 18),
@@ -2882,6 +2887,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final pin = await widget.db.getPinById(pinId);
     if (pin == null || !mounted) return;
     final visitLogs = await widget.db.getVisitLogsForPin(pinId);
+    final leaders = await CourtPinMetaStore.findLeadersForAddress(
+      widget.db,
+      district: pin.district,
+      subdistrict: pin.subdistrict,
+      moo: pin.moo,
+    );
+    final dueInfo = CourtPinMetaStore.evaluateDueDate(pin.note);
+    final splitPin = parseRoadAndSoi(pin.roadOrSoi);
+    final officialRate = CourtAllowanceCalculator.getOfficialCourtRate(
+      district: pin.district,
+      subdistrict: pin.subdistrict,
+      moo: pin.moo,
+      road: splitPin.road,
+      soi: splitPin.soi,
+    );
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -2947,6 +2967,41 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     visualDensity: VisualDensity.compact,
                     label: Text(pin.syncStatus == 'SYNCED' ? 'ซิงก์แล้ว' : pin.syncStatus),
                   ),
+                  if (officialRate != null)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: const Color(0xFFE8F5E9),
+                      label: Text(
+                        '💰 ${officialRate.rate} บ.',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1B5E20),
+                        ),
+                      ),
+                    ),
+                  if (dueInfo != null)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: dueInfo.badgeColor.withValues(alpha: 0.14),
+                      label: Text(
+                        '⏰ ${dueInfo.badgeLabel}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: dueInfo.badgeColor,
+                        ),
+                      ),
+                    ),
+                  ...leaders.where((l) => l.phone.isNotEmpty).take(2).map(
+                        (leader) => ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.phone, size: 15, color: Color(0xFF1B5E20)),
+                          label: Text(
+                            'โทร${leader.role}: ${leader.name.isNotEmpty ? leader.name : leader.phone}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => CourtPinMetaStore.dialPhone(leader.phone),
+                        ),
+                      ),
                   if (pin.assignee.isNotEmpty)
                     Chip(
                       visualDensity: VisualDensity.compact,
@@ -3259,14 +3314,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             }
             if (target != null) {
               if (cam != null) {
-                unawaited(
-                  AppPreferences.setLastCamera(
-                    widget.db,
-                    target.latitude,
-                    target.longitude,
-                    cam.zoom,
-                  ),
-                );
+                final prev = _lastPersistedCam;
+                final movedEnough = prev == null ||
+                    (prev.$1 - target.latitude).abs() > 0.0005 ||
+                    (prev.$2 - target.longitude).abs() > 0.0005 ||
+                    (prev.$3 - cam.zoom).abs() > 0.2;
+                if (movedEnough) {
+                  _cameraSaveTimer?.cancel();
+                  final latToSave = target.latitude;
+                  final lngToSave = target.longitude;
+                  final zoomToSave = cam.zoom;
+                  _cameraSaveTimer = Timer(const Duration(milliseconds: 2500), () {
+                    _lastPersistedCam = (latToSave, lngToSave, zoomToSave);
+                    unawaited(AppPreferences.setLastCamera(widget.db, latToSave, lngToSave, zoomToSave));
+                  });
+                }
               }
               unawaited(_checkSuggestedMapPack(target));
               if (_crosshairMode && mounted) {
@@ -4493,6 +4555,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ? (isDark ? scheme.onPrimaryContainer : Colors.teal.shade900)
         : (isDark ? scheme.onTertiaryContainer : Colors.deepOrange.shade900);
     final detailLine = stop.dispatchSummaryLine;
+    final dueInfo = CourtPinMetaStore.evaluateDueDate(stop.dueDate);
 
     return Material(
       elevation: 4,
@@ -4559,6 +4622,27 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: titleColor.withValues(alpha: 0.9),
+                ),
+              ),
+            ],
+            if (dueInfo != null &&
+                (dueInfo.urgency == DueUrgency.overdue ||
+                    dueInfo.urgency == DueUrgency.today ||
+                    dueInfo.urgency == DueUrgency.soon)) ...[
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: dueInfo.badgeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '⏰ ${dueInfo.badgeLabel}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: dueInfo.badgeColor,
+                  ),
                 ),
               ),
             ],

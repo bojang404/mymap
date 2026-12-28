@@ -72,6 +72,7 @@ class PinEditorSheet extends StatefulWidget {
     this.initialRoad,
     this.initialSubdistrict,
     this.initialDistrict,
+    this.initialRefCode,
     this.initialNote,
   });
 
@@ -86,6 +87,7 @@ class PinEditorSheet extends StatefulWidget {
   final String? initialRoad;
   final String? initialSubdistrict;
   final String? initialDistrict;
+  final String? initialRefCode;
   final String? initialNote;
 
   static Future<bool?> show(
@@ -101,6 +103,7 @@ class PinEditorSheet extends StatefulWidget {
     String? initialRoad,
     String? initialSubdistrict,
     String? initialDistrict,
+    String? initialRefCode,
     String? initialNote,
   }) {
     return showModalBottomSheet<bool>(
@@ -119,6 +122,7 @@ class PinEditorSheet extends StatefulWidget {
         initialRoad: initialRoad,
         initialSubdistrict: initialSubdistrict,
         initialDistrict: initialDistrict,
+        initialRefCode: initialRefCode,
         initialNote: initialNote,
       ),
     );
@@ -171,7 +175,7 @@ class _PinEditorSheetState extends State<PinEditorSheet> {
     );
     _subdistrictCtrl = TextEditingController(text: p?.subdistrict ?? widget.initialSubdistrict ?? '');
     _districtCtrl = TextEditingController(text: p?.district ?? widget.initialDistrict ?? '');
-    _refCodeCtrl = TextEditingController(text: p?.refCode ?? '');
+    _refCodeCtrl = TextEditingController(text: p?.refCode ?? widget.initialRefCode ?? '');
     _assigneeCtrl = TextEditingController(
       text: p != null ? p.assignee : AppPreferences.defaultAssignee,
     );

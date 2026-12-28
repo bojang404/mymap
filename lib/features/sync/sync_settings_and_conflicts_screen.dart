@@ -13,6 +13,7 @@ import '../../core/config/app_preferences.dart';
 import '../../core/config/low_ram_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/full_backup_service.dart';
+import '../../core/io/share_intent_service.dart';
 import '../../core/routing/mission_queue_service.dart';
 import '../../core/search/longdo_search_service.dart';
 import '../../core/search/search_history_service.dart';
@@ -682,6 +683,71 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                             OutlinedButton(
                               onPressed: _supabaseSyncing ? null : () => _saveSettings(),
                               child: const Text('บันทึก'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _supabaseSyncing
+                                  ? null
+                                  : () async {
+                                      final ctrl = TextEditingController();
+                                      final raw = await showDialog<String>(
+                                        context: context,
+                                        builder: (ctx) => AlertDialog(
+                                          title: const Text('วางลิงก์ตั้งค่าด่วน'),
+                                          content: TextField(
+                                            controller: ctrl,
+                                            autofocus: true,
+                                            maxLines: 3,
+                                            decoration: const InputDecoration(
+                                              hintText: 'mymap://setup?url=...&key=...&officer=...',
+                                              border: OutlineInputBorder(),
+                                              isDense: true,
+                                            ),
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(ctx),
+                                              child: const Text('ยกเลิก'),
+                                            ),
+                                            FilledButton(
+                                              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                                              child: const Text('ตั้งค่าทันที'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      ctrl.dispose();
+                                      if (raw == null || raw.isEmpty) return;
+                                      final parsed = ShareIntentService.parseSetupUri(raw);
+                                      if (parsed == null) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Text('ลิงก์ไม่ถูกต้อง (ต้องขึ้นต้นด้วย mymap://setup?)'),
+                                            ),
+                                          );
+                                        }
+                                        return;
+                                      }
+                                      if (parsed.setupUrl != null) {
+                                        _supabaseUrlCtrl.text = parsed.setupUrl!;
+                                      }
+                                      if (parsed.setupKey != null) {
+                                        _supabaseKeyCtrl.text = parsed.setupKey!;
+                                        _primaryBackend = 'supabase';
+                                      }
+                                      if (parsed.setupOfficer != null) {
+                                        _assigneeCtrl.text = parsed.setupOfficer!;
+                                        _filterSupabaseByOfficer = true;
+                                        await AppPreferences.setDefaultAssignee(
+                                          widget.db,
+                                          parsed.setupOfficer!,
+                                        );
+                                      }
+                                      setState(() {});
+                                      await _saveSettings();
+                                    },
+                              icon: const Icon(Icons.qr_code_scanner, size: 18),
+                              label: const Text('วางลิงก์ตั้งค่าด่วน'),
                             ),
                           ],
                         ),

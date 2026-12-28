@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/court/court_allowance_calculator.dart';
+import '../../core/court/village_leader_store.dart';
 import '../../core/db/app_database.dart';
 import '../../core/io/pdf_report_service.dart';
 import '../../core/update/app_update_service.dart';
@@ -43,11 +45,33 @@ class SummaryTab extends StatelessWidget {
       builder: (context, snapshot) {
         final pins = snapshot.data ?? const <HousePin>[];
         final total = pins.length;
-        final visited = pins.where((p) => p.visitStatus == 'VISITED').length;
+        final visitedPins = pins.where((p) => p.visitStatus == 'VISITED').toList(growable: false);
+        final visited = visitedPins.length;
         final pendingVisit = pins.where((p) => p.visitStatus == 'PENDING_VISIT').length;
         final pendingSync = pins.where((p) => p.syncStatus == 'PENDING').length;
         final conflicts = pins.where((p) => p.syncStatus == 'CONFLICT').length;
         final progress = total == 0 ? 0.0 : visited / total;
+
+        final nowLocal = DateTime.now();
+        final visitedTodayPins = visitedPins.where((p) {
+          final d = p.updatedAt.toLocal();
+          return d.year == nowLocal.year && d.month == nowLocal.month && d.day == nowLocal.day;
+        }).toList(growable: false);
+        final todayAllowance = CourtAllowanceCalculator.sumTotalAllowance(visitedTodayPins);
+        final totalAllowance = CourtAllowanceCalculator.sumTotalAllowance(visitedPins);
+
+        var overdueCount = 0;
+        var dueSoonCount = 0;
+        for (final p in pins) {
+          if (p.visitStatus == 'VISITED') continue;
+          final info = CourtPinMetaStore.evaluateDueDate(p.note, nowOverride: nowLocal);
+          if (info == null) continue;
+          if (info.urgency == DueUrgency.overdue) {
+            overdueCount++;
+          } else if (info.urgency == DueUrgency.today || info.urgency == DueUrgency.soon) {
+            dueSoonCount++;
+          }
+        }
 
         final byDistrict = <String, ({int total, int visited})>{};
         for (final p in pins) {
@@ -100,6 +124,103 @@ class SummaryTab extends StatelessWidget {
                     LinearProgressIndicator(value: progress, minHeight: 8, borderRadius: BorderRadius.circular(4)),
                     const SizedBox(height: 8),
                     Text('เยี่ยมแล้ว $visited จากทั้งหมด $total หลัง'),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Card(
+              color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.payments_outlined, color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'ประมาณการค่านำหมาย (บัญชี 1 ม.ค. 70)',
+                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('วันนี้ (${visitedTodayPins.length} หมาย)',
+                                  style: Theme.of(context).textTheme.bodySmall),
+                              Text(
+                                '$todayAllowance บาท',
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: const Color(0xFF1B5E20),
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('สะสมทั้งหมด ($visited หมาย)',
+                                  style: Theme.of(context).textTheme.bodySmall),
+                              Text(
+                                '$totalAllowance บาท',
+                                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (overdueCount > 0 || dueSoonCount > 0) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (overdueCount > 0)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor: const Color(0xFFFFEBEE),
+                              label: Text(
+                                '⏰ เลยกำหนด $overdueCount หมาย',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFFC62828),
+                                ),
+                              ),
+                            ),
+                          if (dueSoonCount > 0)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor: const Color(0xFFFFF3E0),
+                              label: Text(
+                                '⚠️ ครบกำหนดใน 3 วัน: $dueSoonCount หมาย',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFFE65100),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
