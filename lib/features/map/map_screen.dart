@@ -151,6 +151,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Timer? _cameraSaveTimer;
   (double lat, double lng, double zoom)? _lastPersistedCam;
   MapFocusRequest? _lastHandledFocus;
+  bool _hasCoreLandmarksUpdate = false;
 
   @override
   void initState() {
@@ -161,6 +162,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _loadActiveStyle();
     unawaited(_restoreMissionQueue());
     unawaited(_checkStartupGpsHealth(allowPermissionPrompt: true));
+    unawaited(_checkCoreLandmarksUpdateQuietly());
+  }
+
+  Future<void> _checkCoreLandmarksUpdateQuietly() async {
+    if (widget.isOffline) return;
+    try {
+      final info = await widget.packManager.checkCoreLandmarksUpdate();
+      if (mounted && info != null) {
+        setState(() => _hasCoreLandmarksUpdate = info.hasUpdate);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -264,8 +276,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _loader = null;
       _controller = null;
       _loadActiveStyle();
+      unawaited(_checkCoreLandmarksUpdateQuietly());
     } else if (oldWidget.landmarksVersion != widget.landmarksVersion) {
-      unawaited(_loader?.refreshNow());
+      unawaited(_loader?.refreshNow(force: true));
+      unawaited(_checkCoreLandmarksUpdateQuietly());
     }
     if (oldWidget.isOffline != widget.isOffline && _satelliteMode) {
       _savedCamera = _controller?.cameraPosition ?? _savedCamera;
@@ -1022,7 +1036,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           updatedAt: Value(DateTime.now().toUtc()),
         ),
       );
-      await _loader?.refreshNow();
+      await _loader?.refreshNow(force: true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('ย้ายตำแหน่งหมุดบ้านเลขที่ ${moving.houseNo} แล้ว')),
@@ -1038,7 +1052,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       initialLng: cam.longitude,
     );
     if (saved == true) {
-      await _loader?.refreshNow();
+      await _loader?.refreshNow(force: true);
     }
   }
 
@@ -3247,7 +3261,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               setState(() => _followNavCamera = false);
             }
           },
-          child: MapLibreMap(
+          child: ColoredBox(
+            color: (_darkMode || _satelliteMode)
+                ? const Color(0xFF141923)
+                : const Color(0xFFF4F1EA),
+            child: MapLibreMap(
           key: ValueKey(
             '${activeStyle.pack.id}_${widget.packVersion}_e${_styleEpoch}_sat${_satelliteMode}'
             '${_satelliteMode ? (widget.isOffline ? '_offline' : '_online') : ''}'
@@ -3266,7 +3284,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           rotateGesturesEnabled: true,
           onMapCreated: _onMapCreated,
           onStyleLoadedCallback: () async {
-            await _loader?.initializeLayers();
+            await _loader?.initializeLayers(
+              isDarkBackground: _darkMode || _satelliteMode,
+            );
             if (_selectedZone != null) {
               await _loader?.setZoneFilter(_selectedZone);
             }
@@ -3289,7 +3309,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             if (_activeRoute != null) {
               await _loader?.setRoutePolyline(_activeRoute!.polyline);
             }
-            await _loader?.refreshNow();
+            await _loader?.refreshNow(force: true);
             if (widget.focusRequest?.value != null) {
               unawaited(_onFocusRequested());
             }
@@ -3344,7 +3364,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             HapticFeedback.mediumImpact();
             unawaited(_showMapLongPressSheet(coords));
           },
-        ),
+          ),
+          ),
         ),
         if (_navController != null && !_followNavCamera)
           Positioned(
@@ -3566,10 +3587,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                             ),
                           ),
                           IconButton(
-                            tooltip: 'แพ็คแผนที่ออฟไลน์',
+                            tooltip: _hasCoreLandmarksUpdate
+                                ? 'แพ็คแผนที่ออฟไลน์ (มีอัปเดตพิกัดใหม่)'
+                                : 'แพ็คแผนที่ออฟไลน์',
                             visualDensity: VisualDensity.compact,
                             onPressed: widget.onOpenPackManager,
-                            icon: const Icon(Icons.layers_outlined, size: 20),
+                            icon: Badge(
+                              isLabelVisible: _hasCoreLandmarksUpdate,
+                              backgroundColor: Colors.orange.shade800,
+                              smallSize: 8,
+                              child: const Icon(Icons.layers_outlined, size: 20),
+                            ),
                           ),
                           StreamBuilder<List<HousePin>>(
                             stream: (widget.db.select(widget.db.housePins)

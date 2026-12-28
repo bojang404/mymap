@@ -58,6 +58,12 @@ class ViewportPinLoader {
   String? _assigneeFilter;
   bool _showPois = true;
   Set<String>? _poiCategories;
+  double? _lastSouth;
+  double? _lastWest;
+  double? _lastNorth;
+  double? _lastEast;
+  String? _lastFilterSig;
+  bool? _lastShowPoisAtZoom;
 
   String? get zoneFilter => _zoneFilter;
   String? get visitStatusFilter => _visitStatusFilter;
@@ -69,7 +75,7 @@ class ViewportPinLoader {
 
   /// Registers the clustered GeoJSON source and its MapLibre layers.
   /// Call once inside `MapLibreMap.onStyleLoadedCallback`.
-  Future<void> initializeLayers() async {
+  Future<void> initializeLayers({bool isDarkBackground = false}) async {
     if (_disposed || _initialized) return;
 
     await _controller.addSource(
@@ -155,14 +161,14 @@ class ViewportPinLoader {
     await _controller.addSymbolLayer(
       sourceId,
       unclusteredLabelLayerId,
-      const SymbolLayerProperties(
-        textField: ['get', 'label'],
-        textFont: ['Noto Sans Regular'],
+      SymbolLayerProperties(
+        textField: const ['get', 'label'],
+        textFont: const ['Noto Sans Regular'],
         textSize: 11,
-        textOffset: [0, 1.3],
-        textColor: '#1b1b1b',
-        textHaloColor: '#ffffff',
-        textHaloWidth: 1.5,
+        textOffset: const [0, 1.3],
+        textColor: isDarkBackground ? '#ffffff' : '#1b1b1b',
+        textHaloColor: isDarkBackground ? '#0f172a' : '#ffffff',
+        textHaloWidth: isDarkBackground ? 1.8 : 1.5,
         textOptional: true,
       ),
       minzoom: 14.5,
@@ -239,14 +245,14 @@ class ViewportPinLoader {
     await _controller.addSymbolLayer(
       poiSourceId,
       poiLabelLayerId,
-      const SymbolLayerProperties(
-        textField: ['get', 'name'],
-        textFont: ['Noto Sans Regular'],
+      SymbolLayerProperties(
+        textField: const ['get', 'name'],
+        textFont: const ['Noto Sans Regular'],
         textSize: 10.5,
-        textOffset: [0, 1.55],
-        textColor: '#263238',
-        textHaloColor: '#ffffff',
-        textHaloWidth: 1.5,
+        textOffset: const [0, 1.55],
+        textColor: isDarkBackground ? '#ffffff' : '#263238',
+        textHaloColor: isDarkBackground ? '#0f172a' : '#ffffff',
+        textHaloWidth: isDarkBackground ? 1.8 : 1.5,
         textOptional: true,
       ),
       minzoom: 12.5,
@@ -282,7 +288,7 @@ class ViewportPinLoader {
     );
 
     _initialized = true;
-    await refreshNow();
+    await refreshNow(force: true);
   }
 
   Future<void> setRoutePolyline(List<(double lat, double lng)> points) async {
@@ -318,7 +324,7 @@ class ViewportPinLoader {
   Future<void> setShowPois(bool enabled) async {
     _showPois = enabled;
     if (_initialized) {
-      await refreshNow();
+      await refreshNow(force: true);
     }
   }
 
@@ -326,7 +332,7 @@ class ViewportPinLoader {
   Future<void> setPoiCategories(Set<String>? categories) async {
     _poiCategories = categories == null ? null : Set<String>.from(categories);
     if (_initialized) {
-      await refreshNow();
+      await refreshNow(force: true);
     }
   }
 
@@ -334,7 +340,7 @@ class ViewportPinLoader {
   Future<void> setZoneFilter(String? zoneCode) async {
     _zoneFilter = (zoneCode == null || zoneCode.isEmpty) ? null : zoneCode;
     if (_initialized) {
-      await refreshNow();
+      await refreshNow(force: true);
     }
   }
 
@@ -342,7 +348,7 @@ class ViewportPinLoader {
   Future<void> setVisitStatusFilter(String? status) async {
     _visitStatusFilter = (status == null || status.isEmpty) ? null : status;
     if (_initialized) {
-      await refreshNow();
+      await refreshNow(force: true);
     }
   }
 
@@ -355,7 +361,7 @@ class ViewportPinLoader {
     _subdistrictFilter = (subdistrict == null || subdistrict.isEmpty) ? null : subdistrict;
     _assigneeFilter = (assignee == null || assignee.isEmpty) ? null : assignee;
     if (_initialized) {
-      await refreshNow();
+      await refreshNow(force: true);
     }
   }
 
@@ -368,8 +374,17 @@ class ViewportPinLoader {
     });
   }
 
+  String _currentFilterSignature() {
+    final cats = _poiCategories == null
+        ? '*'
+        : (_poiCategories!.toList()..sort()).join(',');
+    return '$_zoneFilter|$_visitStatusFilter|$_districtFilter|$_subdistrictFilter|$_assigneeFilter|$_showPois|$cats|${LowRamConfig.highRamMode}';
+  }
+
   /// Queries pins inside the current visible region and updates the GeoJSON source.
-  Future<void> refreshNow() async {
+  /// When [force] is false, skips redundant SQLite/GeoJSON reloads if the
+  /// viewport bounds and filters have not meaningfully changed.
+  Future<void> refreshNow({bool force = false}) async {
     if (_disposed || !_initialized) return;
     final seq = ++_loadSeq;
 
@@ -380,6 +395,26 @@ class ViewportPinLoader {
     final north = max(bounds.southwest.latitude, bounds.northeast.latitude);
     final west = min(bounds.southwest.longitude, bounds.northeast.longitude);
     final east = max(bounds.southwest.longitude, bounds.northeast.longitude);
+    final zoom = _controller.cameraPosition?.zoom ?? _estimateZoomFromBounds(west, east);
+    final showPoisAtZoom = _showPois && zoom >= 10.5;
+    final filterSig = _currentFilterSignature();
+
+    if (!force &&
+        _lastSouth != null &&
+        _lastFilterSig == filterSig &&
+        _lastShowPoisAtZoom == showPoisAtZoom &&
+        (south - _lastSouth!).abs() < 0.00005 &&
+        (west - _lastWest!).abs() < 0.00005 &&
+        (north - _lastNorth!).abs() < 0.00005 &&
+        (east - _lastEast!).abs() < 0.00005) {
+      return;
+    }
+    _lastSouth = south;
+    _lastWest = west;
+    _lastNorth = north;
+    _lastEast = east;
+    _lastFilterSig = filterSig;
+    _lastShowPoisAtZoom = showPoisAtZoom;
 
     final effectiveLimit = LowRamConfig.effectiveMaxViewportPins;
     // Request effectiveLimit + 1 to detect whether results were capped.
@@ -403,22 +438,17 @@ class ViewportPinLoader {
     await _controller.setGeoJsonSource(sourceId, pinsToGeoJson(bounded));
     if (_disposed || seq != _loadSeq) return;
 
-    if (_showPois) {
-      final zoom = _controller.cameraPosition?.zoom ?? _estimateZoomFromBounds(west, east);
-      if (zoom >= 10.5) {
-        final pois = await _db.getPoisInBounds(
-          south: south,
-          west: west,
-          north: north,
-          east: east,
-          categories: _poiCategories,
-          limit: LowRamConfig.highRamMode ? 350 : 180,
-        );
-        if (!_disposed && seq == _loadSeq) {
-          await _controller.setGeoJsonSource(poiSourceId, landmarksToGeoJson(pois));
-        }
-      } else {
-        await _controller.setGeoJsonSource(poiSourceId, landmarksToGeoJson(const []));
+    if (showPoisAtZoom) {
+      final pois = await _db.getPoisInBounds(
+        south: south,
+        west: west,
+        north: north,
+        east: east,
+        categories: _poiCategories,
+        limit: LowRamConfig.highRamMode ? 350 : 180,
+      );
+      if (!_disposed && seq == _loadSeq) {
+        await _controller.setGeoJsonSource(poiSourceId, landmarksToGeoJson(pois));
       }
     } else {
       await _controller.setGeoJsonSource(poiSourceId, landmarksToGeoJson(const []));

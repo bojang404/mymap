@@ -387,14 +387,22 @@ class AppDatabase extends _$AppDatabase {
     });
   }
 
-  /// Deletes stale `moo_village` landmark rows and inserts [entries] inside a
-  /// single transaction, so a mid-way failure never leaves the table
-  /// partially emptied (used by core/OTA re-seeding).
+  /// Atomically replaces core landmark rows (preserving installed add-on packs
+  /// `thv_*`, `reg_*`, `isan_*` and Court Pin Map village overrides `cpm_ov_*`)
+  /// inside a single transaction, so stale/deleted core POIs never linger as ghosts.
   Future<void> reseedLandmarks(List<PlaceLandmarksCompanion> entries) async {
-    await batch((b) {
-      b.deleteWhere(placeLandmarks, (t) => t.placeType.equals('moo_village'));
+    await transaction(() async {
+      await customStatement(
+        "DELETE FROM place_landmarks "
+        "WHERE id NOT LIKE 'thv\\_%' ESCAPE '\\' "
+        "AND id NOT LIKE 'reg\\_%' ESCAPE '\\' "
+        "AND id NOT LIKE 'isan\\_%' ESCAPE '\\' "
+        "AND id NOT LIKE 'cpm\\_ov\\_%' ESCAPE '\\'",
+      );
       if (entries.isNotEmpty) {
-        b.insertAllOnConflictUpdate(placeLandmarks, entries);
+        await batch((b) {
+          b.insertAllOnConflictUpdate(placeLandmarks, entries);
+        });
       }
     });
   }

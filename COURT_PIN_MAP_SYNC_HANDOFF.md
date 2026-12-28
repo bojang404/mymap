@@ -1,13 +1,13 @@
-# บันทึกความคืบหน้า & แผนเชื่อมต่อ Court Pin Map (v74 → v75) ↔ MyMap (v1.3.1+13)
+# บันทึกความคืบหน้า & แผนเชื่อมต่อ Court Pin Map (v74 → v75) ↔ MyMap (v1.3.2+14)
 
 > อัปเดตล่าสุด: 28 ธันวาคม 2569  
 > เว็บแอป (Production): https://court-pin-map.vercel.app (`court-pin-map-v74`)  
 > Supabase Project: `https://tkgwyodlexminnapcatj.supabase.co`  
-> MyMap ล่าสุด: **`v1.3.1+13`** (https://github.com/bojang404/mymap/releases/tag/v1.3.1 · ผ่าน 72/72 unit tests)
+> MyMap ล่าสุด: **`v1.3.2+14`** (https://github.com/bojang404/mymap/releases/tag/v1.3.2 · ผ่าน 74/74 unit tests)
 
 ---
 
-## 1. สถานะฝั่ง MyMap (`v1.3.1+13` — เสร็จสมบูรณ์ครบทุกข้อแล้ว ✅)
+## 1. สถานะฝั่ง MyMap (`v1.3.2+14` — เสร็จสมบูรณ์ครบทุกข้อแล้ว ✅)
 
 ### สิ่งที่ MyMap รองรับเต็มรูปแบบสำหรับการเชื่อมต่อกับ Court Pin Map
 1. **ซิงก์ 2 ทางกับ `public.delivery_records` (`lib/core/sync/supabase_sync_service.dart`):**
@@ -30,6 +30,10 @@
    - อ่านคอลัมน์ `id` (UUID), `black_case_number`, `red_case_number`, `party_name`, `party_role`, `document_type`, `due_date`, `house_no`, `moo`, `soi`, `road`, `subdistrict`, `district`, `lat`, `lng`, `officer_name`, `delivery_status` ครบไม่สร้างรายการซ้ำ
 7. **โหมดออฟไลน์เต็มระบบใน 8 อำเภอ + ทั่วไทย 77 จังหวัด:**
    - แผนที่เวกเตอร์ 8 อำเภอ + กราฟถนนนำทาง 8 อำเภอฝังใน APK, แพคเสริมทั่วไทย 77 จังหวัด (หมู่บ้าน 32,835 แห่ง + กราฟทางหลวง 77 จว. + กราฟซอยรายจังหวัด 77 จว.), เข็มทิศ + ทิศที่หันหน้า + มาตราส่วน, ไอคอน POI หมวดหมู่, เมนูกดค้าง (Street View / Google Maps / แชร์ / คัดลอก / เพิ่มภารกิจ)
+8. **ปรับเทียบพิกัดสำคัญครบทั้ง 8 อำเภอหลักตรง Longdo Map + ระบบตรวจเวอร์ชันแพคอัตโนมัติ (`v1.3.2+14`):**
+   - ปรับเทียบพิกัดศาลจังหวัดพล (`15.80757, 102.60117`), ที่ว่าการอำเภอ, สภ., รพ., เทศบาล/อบต., โรงเรียน, ปั๊มน้ำมัน, ธนาคาร และ 7-Eleven ครบทั้ง 8 อำเภอ (พล, แวงน้อย, แวงใหญ่, หนองสองห้อง, โนนศิลา, บ้านไผ่, ชนบท, เปือยน้อย) รวม 9,629 จุดสำคัญ (`v22_kk8_all_longdo_exact`)
+   - ตรวจเวอร์ชันพิกัดหลักจาก `core_landmarks_version.json` และเทียบขนาดแพคเสริมกับ `manifest.json` บน GitHub พร้อมจุดแจ้งเตือนสีส้มที่ปุ่มชั้นแผนที่ + ไฮไลต์การ์ด `🆕 มีอัปเดตใหม่` / `✅ เป็นเวอร์ชันล่าสุดแล้ว`
+   - ยกระดับการแสดงผล: ป้ายชื่อ POI/หมุดบ้านสีขาวขอบดำคมชัดในโหมดมืดและดาวเทียม, เส้นถนนโปร่งแสง 72% บนภาพดาวเทียม, พื้นหลังกันแสงแฟลชขาวตอนสลับชั้นแผนที่, และแคช viewport กันรีโหลดซ้ำให้เลื่อนลื่น 60fps
 
 ---
 
@@ -58,7 +62,7 @@
      `id,black_case_number,red_case_number,party_name,party_role,document_type,due_date,house_no,moo,soi,road,subdistrict,district,lat,lng,officer_name,delivery_status,note`
    - ใช้ UTF-8 BOM (`\uFEFF`) เพื่อให้เปิดใน Excel หรือแชร์เข้า MyMap แล้วภาษาไทยไม่เพี้ยน
 5. **อัปเดตลิงก์ดาวน์โหลด MyMap ในหน้า `📱 เช็กเครื่อง/MyMap`:**
-   - ชี้ไปยัง Release ล่าสุด `https://github.com/bojang404/mymap/releases/latest` (ปัจจุบันคือ `v1.3.1`, แนะนำไฟล์ `MyMap-v1.3.1-arm64-v8a.apk`) พร้อมแสดงเวอร์ชันแนะนำ `v1.3.1+`
+   - ชี้ไปยัง Release ล่าสุด `https://github.com/bojang404/mymap/releases/latest` (ปัจจุบันคือ `v1.3.2`, แนะนำไฟล์ `MyMap-v1.3.2-arm64-v8a.apk`) พร้อมแสดงเวอร์ชันแนะนำ `v1.3.2+`
 6. **แสดง Badge ระบุแหล่งที่มา/รูปครบ 2 ใบ ในหน้าประวัติ (`js/app.js`):**
    - เช่น ไอคอน `📸×2` เมื่อมีทั้ง `image_url` และ `image_url_2` ครบพร้อมพิมพ์ A4, และแสดงป้าย `⏰` สำหรับงานที่เลยกำหนด/ใกล้ครบกำหนด (`due_date`) ให้สอดคล้องกับ MyMap
 

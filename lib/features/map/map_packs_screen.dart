@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/map/map_pack_manager.dart';
+import '../../core/map/place_landmark_seeder.dart';
 
 /// UI for managing the core Khon Kaen 8-district map pack and optional add-on
 /// packs (Khon Kaen province + 6 regions of Thailand), supporting both in-app
@@ -38,6 +39,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   bool _loading = true;
   bool _updatingCorePois = false;
   String? _coreOtaUpdatedAt;
+  CoreLandmarksVersionInfo? _coreVersionInfo;
   bool _changed = false;
 
   String? _downloadingPackId;
@@ -73,6 +75,12 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
       final offlineSatHdStatus = await widget.manager.getOfflineSatelliteHdStatus();
       final otaAt = await widget.manager.getCoreLandmarksOtaUpdatedAt();
       Map<String, RemotePackMeta> remote = _remoteManifest;
+      CoreLandmarksVersionInfo? coreVer = _coreVersionInfo;
+      if (fetchManifest) {
+        try {
+          coreVer = await widget.manager.checkCoreLandmarksUpdate();
+        } catch (_) {}
+      }
       if (fetchManifest && url.isNotEmpty) {
         try {
           remote = await widget.manager.fetchRemoteManifest(url);
@@ -95,6 +103,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
           _offlineSatHdInstalled = offlineSatHdStatus.installed;
           _offlineSatHdBytes = offlineSatHdStatus.sizeBytes;
           _coreOtaUpdatedAt = otaAt;
+          _coreVersionInfo = coreVer;
           _remoteManifest = remote;
         });
       }
@@ -410,6 +419,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                     final st = _roadPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
                     return _buildAddonCard(
                       packId: '__${spec.id}__',
+                      manifestId: spec.id,
                       title: spec.titleTh,
                       description: spec.descriptionTh,
                       installed: st.installed,
@@ -469,6 +479,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   _sectionHeader(context, 'ภาพถ่ายดาวเทียมออฟไลน์'),
                   _buildAddonCard(
                     packId: '__kk_8districts_sat__',
+                    manifestId: 'kk_8districts_sat',
                     title: 'ภาพถ่ายดาวเทียมออฟไลน์ 8 อำเภอหลัก จ.ขอนแก่น',
                     description: 'ภาพออฟไลน์ z10–z15 สำหรับดูยามไม่มีเน็ต · เมื่อมีอินเทอร์เน็ตแอปจะใช้ภาพดาวเทียมออนไลน์ซูมสูงสุด z19 ให้อัตโนมัติ',
                     installed: _offlineSatInstalled,
@@ -492,6 +503,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   ),
                   _buildAddonCard(
                     packId: '__kk_8districts_sat_hd__',
+                    manifestId: 'kk_8districts_sat_hd',
                     title: 'ดาวเทียม HD หมู่บ้าน 8 อำเภอ จ.ขอนแก่น (Smart Village z16–z17)',
                     description: 'ภาพดาวเทียมความละเอียดสูงเห็นหลังคาบ้าน รัศมี 600 ม. รอบทุกหมู่บ้านใน 8 อำเภอหลัก (~221 MB · ซ้อนบนแพ็ค z10–z15)',
                     installed: _offlineSatHdInstalled,
@@ -517,97 +529,12 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                   ],
                   if (_packCategoryFilter == 'all' || _packCategoryFilter == 'pois') ...[
                   _sectionHeader(context, 'แพ็คจุดพิกัดหมู่บ้าน & สถานที่สำคัญ (รายภาค / ทั้งประเทศ)'),
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    color: Colors.teal.shade50,
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.cloud_sync_outlined, color: Colors.teal.shade800),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'อัปเดตฐานข้อมูลพิกัดหลักล่าสุด (ออนไลน์)',
-                                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.teal.shade900,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'ดึงพิกัดหมู่บ้าน 8 อำเภอ (กรมการปกครอง), สถานที่สำคัญขอนแก่น และหน่วยงานยุติธรรมทั่วประเทศล่าสุดจาก GitHub (~2 MB) โดยไม่ต้องรอออก APK ใหม่',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          if (_coreOtaUpdatedAt != null && _coreOtaUpdatedAt!.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              'อัปเดตออนไลน์ล่าสุด: ${_coreOtaUpdatedAt!.substring(0, 10)}',
-                              style: TextStyle(fontSize: 11.5, color: Colors.teal.shade800),
-                            ),
-                          ],
-                          const SizedBox(height: 8),
-                          FilledButton.icon(
-                            onPressed: _updatingCorePois || _downloadingPackId != null
-                                ? null
-                                : () async {
-                                    setState(() => _updatingCorePois = true);
-                                    try {
-                                      final count =
-                                          await widget.manager.updateCoreLandmarksOnline();
-                                      _changed = true;
-                                      final otaAt = await widget.manager
-                                          .getCoreLandmarksOtaUpdatedAt();
-                                      if (!context.mounted) return;
-                                      setState(() => _coreOtaUpdatedAt = otaAt);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'อัปเดตฐานข้อมูลพิกัดหลักล่าสุดสำเร็จ ($count จุด)',
-                                          ),
-                                        ),
-                                      );
-                                    } catch (e) {
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('อัปเดตพิกัดหลักไม่สำเร็จ: $e'),
-                                        ),
-                                      );
-                                    } finally {
-                                      if (mounted) setState(() => _updatingCorePois = false);
-                                    }
-                                  },
-                            icon: _updatingCorePois
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.download_for_offline_outlined, size: 18),
-                            label: Text(
-                              _updatingCorePois
-                                  ? 'กำลังอัปเดตพิกัดหลัก...'
-                                  : 'อัปเดตพิกัดหลักทันที',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  _buildCoreLandmarksOtaCard(context),
                   ...MapPackManager.poiPackCatalog.map((spec) {
                     final st = _poiPackStatuses[spec.id] ?? (installed: false, sizeBytes: 0);
                     return _buildAddonCard(
                       packId: '__${spec.id}__',
+                      manifestId: spec.id,
                       title: spec.titleTh,
                       description: spec.descriptionTh,
                       installed: st.installed,
@@ -889,7 +816,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                                 : 'ภาค$regLabel · ~${displayMb.toStringAsFixed(1)} MB',
                             style: TextStyle(
                               fontSize: 12,
-                              color: st.installed ? const Color(0xFF880E4F) : null,
+                              color: st.installed ? const Color(0xFF1B5E20) : null,
                             ),
                           ),
                     trailing: isDownloading
@@ -947,8 +874,160 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     );
   }
 
+  bool _hasRemoteUpdate(String? manifestId, int installedBytes) {
+    if (manifestId == null || installedBytes <= 0) return false;
+    final remote = _remoteManifest[manifestId];
+    if (remote == null || remote.sizeBytes <= 0) return false;
+    return (remote.sizeBytes - installedBytes).abs() > 1024;
+  }
+
+  Widget _buildCoreLandmarksOtaCard(BuildContext context) {
+    final ver = _coreVersionInfo;
+    final hasUpdate = ver?.hasUpdate == true;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      color: hasUpdate ? Colors.orange.shade50 : Colors.teal.shade50,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: hasUpdate ? Colors.orange.shade400 : Colors.teal.shade200,
+          width: hasUpdate ? 1.5 : 1,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  hasUpdate ? Icons.system_update_alt : Icons.cloud_sync_outlined,
+                  color: hasUpdate ? Colors.orange.shade900 : Colors.teal.shade800,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'ฐานข้อมูลพิกัดหลัก 8 อำเภอ + ยุติธรรมทั่วไทย',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: hasUpdate ? Colors.orange.shade900 : Colors.teal.shade900,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (ver != null && ver.hasUpdate)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '🆕 มีอัปเดตใหม่ (${ver.remoteVersion})${ver.updatedAt.isNotEmpty ? ' · ${ver.updatedAt}' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
+              )
+            else if (ver != null && !ver.hasUpdate)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE8F5E9),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '✅ เป็นเวอร์ชันล่าสุดแล้ว (${ver.installedVersion})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF1B5E20),
+                  ),
+                ),
+              ),
+            Text(
+              (ver != null && ver.hasUpdate && ver.summary.isNotEmpty)
+                  ? ver.summary
+                  : 'ดึงพิกัดหมู่บ้าน 8 อำเภอ (กรมการปกครอง), สถานที่สำคัญขอนแก่น และหน่วยงานยุติธรรมทั่วประเทศล่าสุดจาก GitHub (~2 MB) โดยไม่ต้องรอออก APK ใหม่',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (_coreOtaUpdatedAt != null && _coreOtaUpdatedAt!.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'อัปเดตออนไลน์ล่าสุด: ${_coreOtaUpdatedAt!.substring(0, 10)}',
+                style: TextStyle(fontSize: 11.5, color: Colors.teal.shade800),
+              ),
+            ],
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              style: hasUpdate
+                  ? FilledButton.styleFrom(backgroundColor: Colors.orange.shade800)
+                  : null,
+              onPressed: _updatingCorePois || _downloadingPackId != null
+                  ? null
+                  : () async {
+                      setState(() => _updatingCorePois = true);
+                      try {
+                        final count = await widget.manager.updateCoreLandmarksOnline();
+                        _changed = true;
+                        final otaAt = await widget.manager.getCoreLandmarksOtaUpdatedAt();
+                        final updatedVer = await widget.manager.checkCoreLandmarksUpdate();
+                        if (!context.mounted) return;
+                        setState(() {
+                          _coreOtaUpdatedAt = otaAt;
+                          _coreVersionInfo = updatedVer;
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'อัปเดตฐานข้อมูลพิกัดหลักล่าสุดสำเร็จ ($count จุด)',
+                            ),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('อัปเดตพิกัดหลักไม่สำเร็จ: $e'),
+                          ),
+                        );
+                      } finally {
+                        if (mounted) setState(() => _updatingCorePois = false);
+                      }
+                    },
+              icon: _updatingCorePois
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.download_for_offline_outlined, size: 18),
+              label: Text(
+                _updatingCorePois
+                    ? 'กำลังอัปเดตพิกัดหลัก...'
+                    : (hasUpdate ? 'ดาวน์โหลดอัปเดตพิกัดใหม่ทันที' : 'อัปเดตพิกัดหลักทันที'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAddonCard({
     required String packId,
+    String? manifestId,
     required String title,
     required String description,
     required bool installed,
@@ -959,6 +1038,7 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
     required VoidCallback onDelete,
   }) {
     final isDownloading = _downloadingPackId == packId;
+    final hasUpdate = installed && _hasRemoteUpdate(manifestId, sizeBytes);
     final progress = (_totalBytes > 0) ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0) : null;
     final sizeText = sizeBytes >= 1024 * 1024
         ? '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
@@ -966,24 +1046,52 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
+      shape: hasUpdate
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: Colors.orange.shade400, width: 1.5),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+                ),
+                if (hasUpdate)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade100,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '🆕 มีอัปเดตใหม่',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.orange.shade900,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             const SizedBox(height: 6),
             if (installed)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFCE4EC),
+                  color: const Color(0xFFE8F5E9),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'ติดตั้งแล้ว · $sizeText ($installedSuffix)',
+                  '✅ ติดตั้งแล้ว · $sizeText ($installedSuffix)',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: const Color(0xFF880E4F),
+                        color: const Color(0xFF1B5E20),
                         fontWeight: FontWeight.w500,
                       ),
                 ),
@@ -1016,9 +1124,16 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                 spacing: 8,
                 children: [
                   FilledButton.icon(
+                    style: hasUpdate
+                        ? FilledButton.styleFrom(backgroundColor: Colors.orange.shade800)
+                        : null,
                     onPressed: _downloadingPackId != null ? null : onDownload,
                     icon: const Icon(Icons.download, size: 18),
-                    label: Text(installed ? 'อัปเดตแพ็ค' : downloadLabel),
+                    label: Text(
+                      hasUpdate
+                          ? 'ดาวน์โหลดอัปเดต'
+                          : (installed ? 'อัปเดตแพ็ค' : downloadLabel),
+                    ),
                   ),
                   if (installed)
                     OutlinedButton.icon(
@@ -1037,12 +1152,19 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
   Widget _buildPackCard(MapPackStatus status) {
     final spec = status.spec;
     final remote = _remoteManifest[spec.id];
+    final hasUpdate = status.installed && _hasRemoteUpdate(spec.id, status.sizeBytes);
     final isDownloading = _downloadingPackId == spec.id;
     final anyDownloading = _downloadingPackId != null;
     final progress = (_totalBytes > 0) ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0) : null;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
+      shape: hasUpdate
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: Colors.orange.shade400, width: 1.5),
+            )
+          : null,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -1053,6 +1175,25 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                 Expanded(
                   child: Text(spec.nameTh, style: Theme.of(context).textTheme.titleMedium),
                 ),
+                if (hasUpdate)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.shade100,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '🆕 มีอัปเดตใหม่',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ),
                 if (status.active)
                   const Chip(
                     label: Text('กำลังใช้งาน'),
@@ -1067,13 +1208,13 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFCE4EC),
+                  color: const Color(0xFFE8F5E9),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'ติดตั้งแล้ว · ${status.sizeMb.toStringAsFixed(1)} MB (${spec.fileName})',
+                  '✅ ติดตั้งแล้ว · ${status.sizeMb.toStringAsFixed(1)} MB (${spec.fileName})',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: const Color(0xFF880E4F),
+                        color: const Color(0xFF1B5E20),
                         fontWeight: FontWeight.w500,
                       ),
                 ),
@@ -1113,9 +1254,16 @@ class _MapPacksScreenState extends State<MapPacksScreen> {
                 runSpacing: 6,
                 children: [
                   FilledButton.icon(
+                    style: hasUpdate
+                        ? FilledButton.styleFrom(backgroundColor: Colors.orange.shade800)
+                        : null,
                     onPressed: anyDownloading ? null : () => _downloadPack(status),
                     icon: const Icon(Icons.download, size: 18),
-                    label: Text(status.installed ? 'ดาวน์โหลดใหม่' : 'ดาวน์โหลด'),
+                    label: Text(
+                      hasUpdate
+                          ? 'ดาวน์โหลดอัปเดต'
+                          : (status.installed ? 'ดาวน์โหลดใหม่' : 'ดาวน์โหลด'),
+                    ),
                   ),
                   FilledButton.tonalIcon(
                     onPressed: anyDownloading ? null : () => _importPack(status),

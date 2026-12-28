@@ -415,6 +415,10 @@ class MapPackManager {
     return PlaceLandmarkSeeder(_db).updateCoreFromGitHub(dio: _dio);
   }
 
+  Future<CoreLandmarksVersionInfo?> checkCoreLandmarksUpdate() {
+    return PlaceLandmarkSeeder(_db).checkCoreUpdate(dio: _dio);
+  }
+
   Future<String?> getCoreLandmarksOtaUpdatedAt() {
     return _db.getSyncMeta(PlaceLandmarkSeeder.metaCoreOtaUpdatedAt);
   }
@@ -1073,7 +1077,16 @@ class MapPackManager {
           }
         }
         final layers = ((styleJson['layers'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
+            .map((e) {
+              final layer = Map<String, dynamic>.from(e as Map);
+              final id = (layer['id'] ?? '').toString();
+              if (id == 'road-minor' || id == 'road-secondary' || id == 'road-primary-trunk') {
+                final paint = Map<String, dynamic>.from((layer['paint'] as Map?) ?? const {});
+                paint['line-opacity'] = 0.72;
+                layer['paint'] = paint;
+              }
+              return layer;
+            })
             .where((l) => l['id'] != 'water') // let real satellite water show through
             .toList();
         // Insert satellite raster layer(s) right after background
